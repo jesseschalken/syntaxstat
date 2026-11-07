@@ -1,10 +1,11 @@
-use std::collections::BTreeSet;
-use std::fmt::Write;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeSet,
+    fmt::Write,
+    fs,
+    path::{Path, PathBuf},
+};
 
-use crate::compare_sources;
-use crate::detection::LanguageDetector;
+use crate::{compare_sources, detection};
 
 fn files(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
     let mut files = BTreeSet::new();
@@ -60,21 +61,10 @@ fn read_file(root: &Path, relative: &Path, present: bool) -> Result<Option<Vec<u
         .transpose()
 }
 
-fn display_path(path: &Path) -> String {
-    let name = path
-        .to_string_lossy()
-        .replace(std::path::MAIN_SEPARATOR, "/");
-    if name.chars().any(char::is_control) {
-        format!("{name:?}")
-    } else {
-        name
-    }
-}
-
 pub fn compare(before: &Path, after: &Path) -> Result<String, String> {
     let before_files = files(before)?;
     let after_files = files(after)?;
-    let detector = LanguageDetector::bundled()?;
+    let detector = detection::bundled()?;
     let mut rows = Vec::new();
     let mut total = 0;
     let mut skipped = 0;
@@ -97,11 +87,25 @@ pub fn compare(before: &Path, after: &Path) -> Result<String, String> {
             }
             _ => Err("binary or non-UTF-8"),
         };
-        match &change {
-            Ok(delta) => total += delta,
-            Err(_) => skipped += 1,
-        }
-        rows.push((display_path(relative), change));
+        let value = match change {
+            Ok(delta) => {
+                total += delta;
+                format!("{delta:+}")
+            }
+            Err(reason) => {
+                skipped += 1;
+                format!("skipped ({reason})")
+            }
+        };
+        let name = relative
+            .to_string_lossy()
+            .replace(std::path::MAIN_SEPARATOR, "/");
+        let name = if name.chars().any(char::is_control) {
+            format!("{name:?}")
+        } else {
+            name
+        };
+        rows.push((name, value));
     }
     rows.sort_by(|a, b| a.0.cmp(&b.0));
     let width = rows
@@ -110,11 +114,7 @@ pub fn compare(before: &Path, after: &Path) -> Result<String, String> {
         .max()
         .unwrap_or(0);
     let mut output = String::new();
-    for (name, change) in &rows {
-        let value = match change {
-            Ok(delta) => format!("{delta:+}"),
-            Err(reason) => format!("skipped ({reason})"),
-        };
+    for (name, value) in &rows {
         writeln!(output, " {name:width$} | {value}").unwrap();
     }
     write!(

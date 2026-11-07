@@ -1,362 +1,130 @@
 use tree_sitter_language::LanguageFn;
 
-pub(crate) struct Rule {
-    pub(crate) language: LanguageFn,
+pub(crate) struct Rule<L = LanguageFn, R = &'static str> {
+    pub(crate) language: L,
     pub(crate) file_types: &'static [&'static str],
-    pub(crate) first_line: Option<&'static str>,
-    pub(crate) content: Option<&'static str>,
+    pub(crate) first_line: Option<R>,
+    pub(crate) content: Option<R>,
 }
 
-// Rules are listed in priority order.
-pub(crate) const RULES: &[Rule] = &[
-    Rule {
-        language: tree_sitter_bash::LANGUAGE,
-        file_types: &[
-            "sh",
-            "bash",
-            ".bashrc",
-            ".bash_profile",
-            "ebuild",
-            "eclass",
-            ".profile",
-            ".bash_login",
-            ".bash_logout",
+macro_rules! rules {
+    ($(
+        $language:ident $(:: $grammar:ident)?, $file_types:expr
+        $(, $first_line:literal)?
+        $(, content: $content:literal)?;
+    )*) => {
+        &[$(Rule {
+            language: rules!(@language $language $($grammar)?),
+            file_types: &$file_types,
+            first_line: rules!(@option $($first_line)?),
+            content: rules!(@option $($content)?),
+        }),*]
+    };
+    (@option $value:expr) => { Some($value) };
+    (@option) => { None };
+    (@language $language:ident $grammar:ident) => { $language::$grammar };
+    (@language $language:ident) => { $language::LANGUAGE };
+}
+
+// Rules are in priority order. Grammars default to LANGUAGE; an optional regex
+// after the file types matches the first line, and content regexes are labeled.
+pub(crate) const RULES: &[Rule] = rules! {
+    tree_sitter_bash,
+        [
+            "sh", "bash", ".bashrc", ".bash_profile", "ebuild", "eclass", ".profile",
+            ".bash_login", ".bash_logout",
         ],
-        first_line: Some(r#"^#!.*\b(sh|bash|dash)\b.*$"#),
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_c_sharp::LANGUAGE,
-        file_types: &["cs", "csx"],
-        first_line: None,
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_c::LANGUAGE,
-        file_types: &["c", "h"],
-        first_line: None,
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_clojure_orchard::LANGUAGE,
-        file_types: &["clj", "cljs", "cljc", "edn", "bb"],
-        first_line: Some(r#"^#!.*\b(?:clojure|bb)\b"#),
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_cmake::LANGUAGE,
-        file_types: &["cmake", "CMakeLists.txt", "cmake.in"],
-        first_line: None,
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_cpp::LANGUAGE,
-        file_types: &[
-            "cc", "cpp", "cxx", "hpp", "hxx", "h", "c++", "hh", "h++", "C", "H",
-        ],
-        first_line: None,
-        content: Some(r#"\b(?:namespace|template|class)\b|\bstd::"#),
-    },
-    Rule {
-        language: tree_sitter_css::LANGUAGE,
-        file_types: &["css"],
-        first_line: None,
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_dart::LANGUAGE,
-        file_types: &["dart"],
-        first_line: Some(r#"^#!.*\bdart\b"#),
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_dockerfile_orchard::LANGUAGE,
-        file_types: &[
-            "Dockerfile",
-            "dockerfile",
-            "docker",
-            "Containerfile",
-            "container",
-        ],
-        first_line: None,
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_go::LANGUAGE,
-        file_types: &["go"],
-        first_line: None,
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_haskell::LANGUAGE,
-        file_types: &["hs", "hs-boot"],
-        first_line: Some(r#"^#!.*\b(?:runhaskell|runghc)\b"#),
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_hcl::LANGUAGE,
-        file_types: &["hcl", "tf", "tfvars"],
-        first_line: None,
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_html::LANGUAGE,
-        file_types: &["html", "htm", "xhtml"],
-        first_line: None,
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_java::LANGUAGE,
-        file_types: &["java"],
-        first_line: Some(r#"^#!.*\bjava\b"#),
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_javascript::LANGUAGE,
-        file_types: &["js", "mjs", "cjs", "jsx"],
-        first_line: Some(r#"^#!.*\b(?:node|nodejs)\b"#),
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_json::LANGUAGE,
-        file_types: &["json"],
-        first_line: None,
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_julia::LANGUAGE,
-        file_types: &["jl"],
-        first_line: Some(r#"^#!.*\bjulia\b"#),
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_kotlin_ng::LANGUAGE,
-        file_types: &["kt", "kts"],
-        first_line: Some(r#"^#!.*\b(?:kotlin|kscript)\b"#),
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_lua::LANGUAGE,
-        file_types: &["lua"],
-        first_line: Some(r#"^#!.*\b(?:lua(?:[0-9]+(?:\.[0-9]+)*)?|luajit)\b"#),
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_make::LANGUAGE,
-        file_types: &[
-            "makefile",
-            "Makefile",
-            "MAKEFILE",
-            "GNUmakefile",
-            "mk",
-            "mak",
-            "dsp",
-            "Makefile.am",
-            "Makefile.in",
-        ],
-        first_line: None,
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_matlab::LANGUAGE,
-        file_types: &["m"],
-        first_line: Some(r#"^#!.*\boctave(?:-cli)?\b"#),
-        content: Some(
-            r#"(?m)^\s*(?:%|function\b|classdef\b|(?:clear|clc|close)\b|[A-Za-z_]\w*\s*(?:=|\())|\b(?:end|endfunction)\s*$|\.[*^/]"#,
-        ),
-    },
-    Rule {
-        language: tree_sitter_ocaml::LANGUAGE_OCAML,
-        file_types: &["ml"],
-        first_line: Some(r#"^#!.*\bocaml\b"#),
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_ocaml::LANGUAGE_OCAML_INTERFACE,
-        file_types: &["mli"],
-        first_line: None,
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_php::LANGUAGE_PHP,
-        file_types: &["php", "php3", "php4", "php5", "php7", "php8", "phtml"],
-        first_line: Some(r#"^#!.*\bphp(?:[0-9]+(?:\.[0-9]+)*)?\b|^\s*<\?php\b"#),
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_powershell::LANGUAGE,
-        file_types: &["ps1", "psm1", "psd1"],
-        first_line: Some(r#"^#!.*\b(?:pwsh|powershell)\b"#),
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_python::LANGUAGE,
-        file_types: &["py", "pyi", "pyw"],
-        first_line: Some(r#"^#!.*\b(?:python|pypy)(?:[0-9]+(?:\.[0-9]+)*)?\b"#),
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_r::LANGUAGE,
-        file_types: &["R", "r"],
-        first_line: Some(r#"^#!.*\bRscript\b"#),
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_ruby::LANGUAGE,
-        file_types: &[
-            "rb",
-            "rake",
-            "gemspec",
-            "Gemfile",
-            "Rakefile",
-            "Guardfile",
-            "Vagrantfile",
+        r#"^#!.*\b(sh|bash|dash)\b.*$"#;
+    tree_sitter_c_sharp, ["cs", "csx"];
+    tree_sitter_c, ["c", "h"];
+    tree_sitter_clojure_orchard,
+        ["clj", "cljs", "cljc", "edn", "bb"],
+        r#"^#!.*\b(?:clojure|bb)\b"#;
+    tree_sitter_cmake, ["cmake", "CMakeLists.txt", "cmake.in"];
+    tree_sitter_cpp,
+        ["cc", "cpp", "cxx", "hpp", "hxx", "h", "c++", "hh", "h++", "C", "H"],
+        content: r#"\b(?:namespace|template|class)\b|\bstd::"#;
+    tree_sitter_css, ["css"];
+    tree_sitter_dart, ["dart"], r#"^#!.*\bdart\b"#;
+    tree_sitter_dockerfile_orchard,
+        ["Dockerfile", "dockerfile", "docker", "Containerfile", "container"];
+    tree_sitter_go, ["go"];
+    tree_sitter_haskell,
+        ["hs", "hs-boot"],
+        r#"^#!.*\b(?:runhaskell|runghc)\b"#;
+    tree_sitter_hcl, ["hcl", "tf", "tfvars"];
+    tree_sitter_html, ["html", "htm", "xhtml"];
+    tree_sitter_java, ["java"], r#"^#!.*\bjava\b"#;
+    tree_sitter_javascript,
+        ["js", "mjs", "cjs", "jsx"],
+        r#"^#!.*\b(?:node|nodejs)\b"#;
+    tree_sitter_json, ["json"];
+    tree_sitter_julia, ["jl"], r#"^#!.*\bjulia\b"#;
+    tree_sitter_kotlin_ng, ["kt", "kts"], r#"^#!.*\b(?:kotlin|kscript)\b"#;
+    tree_sitter_lua,
+        ["lua"],
+        r#"^#!.*\b(?:lua(?:[0-9]+(?:\.[0-9]+)*)?|luajit)\b"#;
+    tree_sitter_make,
+        [
+            "makefile", "Makefile", "MAKEFILE", "GNUmakefile", "mk", "mak", "dsp",
+            "Makefile.am", "Makefile.in",
+        ];
+    tree_sitter_matlab,
+        ["m"],
+        r#"^#!.*\boctave(?:-cli)?\b"#,
+        content: r#"(?m)^\s*(?:%|function\b|classdef\b|(?:clear|clc|close)\b|[A-Za-z_]\w*\s*(?:=|\())|\b(?:end|endfunction)\s*$|\.[*^/]"#;
+    tree_sitter_ocaml::LANGUAGE_OCAML, ["ml"], r#"^#!.*\bocaml\b"#;
+    tree_sitter_ocaml::LANGUAGE_OCAML_INTERFACE, ["mli"];
+    tree_sitter_php::LANGUAGE_PHP,
+        ["php", "php3", "php4", "php5", "php7", "php8", "phtml"],
+        r#"^#!.*\bphp(?:[0-9]+(?:\.[0-9]+)*)?\b|^\s*<\?php\b"#;
+    tree_sitter_powershell,
+        ["ps1", "psm1", "psd1"],
+        r#"^#!.*\b(?:pwsh|powershell)\b"#;
+    tree_sitter_python,
+        ["py", "pyi", "pyw"],
+        r#"^#!.*\b(?:python|pypy)(?:[0-9]+(?:\.[0-9]+)*)?\b"#;
+    tree_sitter_r, ["R", "r"], r#"^#!.*\bRscript\b"#;
+    tree_sitter_ruby,
+        [
+            "rb", "rake", "gemspec", "Gemfile", "Rakefile", "Guardfile", "Vagrantfile",
             "Brewfile",
         ],
-        first_line: Some(r#"^#!.*\b(?:ruby(?:[0-9]+(?:\.[0-9]+)*)?|jruby)\b"#),
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_rust::LANGUAGE,
-        file_types: &["rs"],
-        first_line: None,
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_scala::LANGUAGE,
-        file_types: &["scala", "sbt", "sc"],
-        first_line: Some(r#"^#!.*\b(?:scala|amm)\b"#),
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_solidity::LANGUAGE,
-        file_types: &["sol"],
-        first_line: None,
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_toml_ng::LANGUAGE,
-        file_types: &["toml"],
-        first_line: None,
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_toon::LANGUAGE,
-        file_types: &["toon"],
-        first_line: None,
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_xml::LANGUAGE_XML,
-        file_types: &[
+        r#"^#!.*\b(?:ruby(?:[0-9]+(?:\.[0-9]+)*)?|jruby)\b"#;
+    tree_sitter_rust, ["rs"];
+    tree_sitter_scala, ["scala", "sbt", "sc"], r#"^#!.*\b(?:scala|amm)\b"#;
+    tree_sitter_solidity, ["sol"];
+    tree_sitter_toml_ng, ["toml"];
+    tree_sitter_toon, ["toon"];
+    tree_sitter_xml::LANGUAGE_XML,
+        [
             "xml", "svg", "xsd", "xslt", "xsl", "rng", "xaml", "axaml", "csproj", "fsproj",
             "vbproj", "props", "targets", "resx",
         ],
-        first_line: Some(r#"^\s*<\?xml\b"#),
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_xml::LANGUAGE_DTD,
-        file_types: &["dtd"],
-        first_line: None,
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_yaml::LANGUAGE,
-        file_types: &["yml", "yaml"],
-        first_line: Some(r#"^%YAML(?:\s|$)"#),
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_zig::LANGUAGE,
-        file_types: &["zig"],
-        first_line: None,
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_fsharp::LANGUAGE_FSHARP,
-        file_types: &["fs", "fsx"],
-        first_line: Some(r#"^#!.*\b(?:dotnet\s+fsi|fsi)\b"#),
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_fsharp::LANGUAGE_SIGNATURE,
-        file_types: &["fsi"],
-        first_line: None,
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_starlark::LANGUAGE,
-        file_types: &["bzl", "star", "bazel", "BUILD", "WORKSPACE"],
-        first_line: Some(r#"^#!.*\bstarlark\b"#),
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
-        file_types: &["ts", "mts", "cts"],
-        first_line: None,
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_typescript::LANGUAGE_TSX,
-        file_types: &["tsx"],
-        first_line: None,
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_swift::LANGUAGE,
-        file_types: &["swift"],
-        first_line: Some(r#"^#!.*\bswift\b"#),
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_perl::LANGUAGE,
-        file_types: &["pl", "pm", "t", "psgi"],
-        first_line: Some(r#"^#!.*\bperl(?:[0-9]+(?:\.[0-9]+)*)?\b"#),
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_objc::LANGUAGE,
-        file_types: &["m", "h", "objc"],
-        first_line: None,
-        content: Some(
-            r#"@(?:interface|implementation|protocol|class|property|end|autoreleasepool|selector|synthesize|dynamic|try|catch|finally|throw|synchronized)\b|(?m)^\s*#\s*import\b|\z"#,
-        ),
-    },
-    Rule {
-        language: tree_sitter_sequel::LANGUAGE,
-        file_types: &["sql"],
-        first_line: None,
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_elixir::LANGUAGE,
-        file_types: &["ex", "exs"],
-        first_line: Some(r#"^#!.*\belixir\b"#),
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_erlang::LANGUAGE,
-        file_types: &["erl", "hrl", "escript"],
-        first_line: Some(r#"^#!.*\bescript\b"#),
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_fortran::LANGUAGE,
-        file_types: &["f", "for", "ftn", "f77", "f90", "f95", "f03", "f08", "f18"],
-        first_line: None,
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_nix::LANGUAGE,
-        file_types: &["nix"],
-        first_line: Some(r#"^#!.*\bnix-shell\b"#),
-        content: None,
-    },
-    Rule {
-        language: tree_sitter_proto::LANGUAGE,
-        file_types: &["proto"],
-        first_line: None,
-        content: None,
-    },
-];
+        r#"^\s*<\?xml\b"#;
+    tree_sitter_xml::LANGUAGE_DTD, ["dtd"];
+    tree_sitter_yaml, ["yml", "yaml"], r#"^%YAML(?:\s|$)"#;
+    tree_sitter_zig, ["zig"];
+    tree_sitter_fsharp::LANGUAGE_FSHARP,
+        ["fs", "fsx"],
+        r#"^#!.*\b(?:dotnet\s+fsi|fsi)\b"#;
+    tree_sitter_fsharp::LANGUAGE_SIGNATURE, ["fsi"];
+    tree_sitter_starlark,
+        ["bzl", "star", "bazel", "BUILD", "WORKSPACE"],
+        r#"^#!.*\bstarlark\b"#;
+    tree_sitter_typescript::LANGUAGE_TYPESCRIPT, ["ts", "mts", "cts"];
+    tree_sitter_typescript::LANGUAGE_TSX, ["tsx"];
+    tree_sitter_swift, ["swift"], r#"^#!.*\bswift\b"#;
+    tree_sitter_perl,
+        ["pl", "pm", "t", "psgi"],
+        r#"^#!.*\bperl(?:[0-9]+(?:\.[0-9]+)*)?\b"#;
+    tree_sitter_objc,
+        ["m", "h", "objc"],
+        content: r#"@(?:interface|implementation|protocol|class|property|end|autoreleasepool|selector|synthesize|dynamic|try|catch|finally|throw|synchronized)\b|(?m)^\s*#\s*import\b|\z"#;
+    tree_sitter_sequel, ["sql"];
+    tree_sitter_elixir, ["ex", "exs"], r#"^#!.*\belixir\b"#;
+    tree_sitter_erlang, ["erl", "hrl", "escript"], r#"^#!.*\bescript\b"#;
+    tree_sitter_fortran, ["f", "for", "ftn", "f77", "f90", "f95", "f03", "f08", "f18"];
+    tree_sitter_nix, ["nix"], r#"^#!.*\bnix-shell\b"#;
+    tree_sitter_proto, ["proto"];
+};

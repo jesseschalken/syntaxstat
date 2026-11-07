@@ -2,11 +2,12 @@ mod detection;
 mod detection_rules;
 mod directory;
 
-use std::env;
-use std::fs;
-use std::io::{self, Write};
-use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::{
+    env, fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
 
 use detection::LanguageDetector;
 
@@ -52,7 +53,7 @@ fn compare() -> Result<String, String> {
     }
     let before_source = read_source(before)?;
     let after_source = read_source(after)?;
-    let detector = LanguageDetector::bundled()?;
+    let detector = detection::bundled()?;
     let delta = compare_sources(
         &detector,
         before_name,
@@ -66,17 +67,16 @@ fn compare() -> Result<String, String> {
     })
 }
 
-fn is_missing(path: &Path) -> bool {
+fn read_source(path: &Path) -> Result<Option<String>, String> {
     // Git for Windows' shell can translate /dev/null to the NUL device.
-    path == Path::new("/dev/null")
+    if path == Path::new("/dev/null")
         || (cfg!(windows)
             && path.to_str().is_some_and(|name| {
-                name.eq_ignore_ascii_case("nul") || name.eq_ignore_ascii_case("nul:")
+                name.strip_suffix(':')
+                    .unwrap_or(name)
+                    .eq_ignore_ascii_case("nul")
             }))
-}
-
-fn read_source(path: &Path) -> Result<Option<String>, String> {
-    if is_missing(path) {
+    {
         return Ok(None);
     }
     let source =
@@ -147,8 +147,9 @@ fn compare_sources(
     before_source: Option<&str>,
     after_source: Option<&str>,
 ) -> Result<Option<i128>, String> {
-    let before_language = detector.detect(before_name, before_source.unwrap_or_default());
-    let after_language = detector.detect(after_name, after_source.unwrap_or_default());
+    let before_language =
+        detection::detect(detector, before_name, before_source.unwrap_or_default());
+    let after_language = detection::detect(detector, after_name, after_source.unwrap_or_default());
     let Some(before_language) = before_language.or(after_language) else {
         return Ok(None);
     };
