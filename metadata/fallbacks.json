@@ -1,0 +1,13 @@
+{
+  "grammars": [
+    { "name": "fsharp", "scope": "source.fsharp", "file-types": ["fs", "fsx"] },
+    { "name": "fsharp_signature", "scope": "source.fsharp.signature", "file-types": ["fsi"] },
+    { "name": "starlark", "scope": "source.starlark", "file-types": ["bzl", "star", "bazel", "BUILD", "WORKSPACE"] },
+    { "name": "typescript", "scope": "source.ts", "file-types": ["ts", "mts", "cts"] },
+    { "name": "tsx", "scope": "source.tsx", "file-types": ["tsx"] }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "description": "Fallbacks for bundled grammar packages that omit tree-sitter.json"
+  }
+}

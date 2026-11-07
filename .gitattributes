@@ -1,0 +1,2 @@
+# Preserve the exact bytes copied from the locked grammar packages.
+metadata/upstream/*.json -text

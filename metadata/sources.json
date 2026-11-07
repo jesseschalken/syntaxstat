@@ -1,0 +1,122 @@
+{
+  "tree-sitter-c": {
+    "version": "0.24.2",
+    "repository": "https://github.com/tree-sitter/tree-sitter-c",
+    "metadata": "upstream/tree-sitter-c.json",
+    "original": "tree-sitter.json"
+  },
+  "tree-sitter-c-sharp": {
+    "version": "0.23.5",
+    "repository": "https://github.com/tree-sitter/tree-sitter-c-sharp",
+    "metadata": "upstream/tree-sitter-c-sharp.json",
+    "original": "tree-sitter.json"
+  },
+  "tree-sitter-clojure-orchard": {
+    "version": "0.2.9",
+    "repository": "https://codeberg.org/grammar-orchard/tree-sitter-clojure-orchard",
+    "metadata": "upstream/tree-sitter-clojure-orchard.json",
+    "original": "tree-sitter.json"
+  },
+  "tree-sitter-cpp": {
+    "version": "0.23.4",
+    "repository": "https://github.com/tree-sitter/tree-sitter-cpp",
+    "metadata": "upstream/tree-sitter-cpp.json",
+    "original": "tree-sitter.json"
+  },
+  "tree-sitter-fsharp": {
+    "version": "0.3.12",
+    "repository": "https://github.com/ionide/tree-sitter-fsharp",
+    "metadata": null,
+    "original": null
+  },
+  "tree-sitter-go": {
+    "version": "0.25.0",
+    "repository": "https://github.com/tree-sitter/tree-sitter-go",
+    "metadata": "upstream/tree-sitter-go.json",
+    "original": "tree-sitter.json"
+  },
+  "tree-sitter-haskell": {
+    "version": "0.23.1",
+    "repository": "https://github.com/tree-sitter/tree-sitter-haskell",
+    "metadata": "upstream/tree-sitter-haskell.json",
+    "original": "tree-sitter.json"
+  },
+  "tree-sitter-java": {
+    "version": "0.23.5",
+    "repository": "https://github.com/tree-sitter/tree-sitter-java",
+    "metadata": "upstream/tree-sitter-java.json",
+    "original": "tree-sitter.json"
+  },
+  "tree-sitter-javascript": {
+    "version": "0.25.0",
+    "repository": "https://github.com/tree-sitter/tree-sitter-javascript",
+    "metadata": "upstream/tree-sitter-javascript.json",
+    "original": "tree-sitter.json"
+  },
+  "tree-sitter-json": {
+    "version": "0.24.8",
+    "repository": "https://github.com/tree-sitter/tree-sitter-json",
+    "metadata": "upstream/tree-sitter-json.json",
+    "original": "tree-sitter.json"
+  },
+  "tree-sitter-kotlin-ng": {
+    "version": "1.1.0",
+    "repository": "https://github.com/tree-sitter-grammars/tree-sitter-kotlin",
+    "metadata": "upstream/tree-sitter-kotlin-ng.json",
+    "original": "tree-sitter.json"
+  },
+  "tree-sitter-ocaml": {
+    "version": "0.26.0",
+    "repository": "https://github.com/tree-sitter/tree-sitter-ocaml",
+    "metadata": "upstream/tree-sitter-ocaml.json",
+    "original": "tree-sitter.json"
+  },
+  "tree-sitter-python": {
+    "version": "0.25.0",
+    "repository": "https://github.com/tree-sitter/tree-sitter-python",
+    "metadata": "upstream/tree-sitter-python.json",
+    "original": "tree-sitter.json"
+  },
+  "tree-sitter-rust": {
+    "version": "0.24.2",
+    "repository": "https://github.com/tree-sitter/tree-sitter-rust",
+    "metadata": "upstream/tree-sitter-rust.json",
+    "original": "tree-sitter.json"
+  },
+  "tree-sitter-scala": {
+    "version": "0.26.13",
+    "repository": "https://github.com/tree-sitter/tree-sitter-scala",
+    "metadata": "upstream/tree-sitter-scala.json",
+    "original": "tree-sitter.json"
+  },
+  "tree-sitter-starlark": {
+    "version": "1.3.0",
+    "repository": "https://github.com/tree-sitter-grammars/tree-sitter-starlark",
+    "metadata": null,
+    "original": null
+  },
+  "tree-sitter-toon": {
+    "version": "0.1.3",
+    "repository": "https://github.com/3swordman/tree-sitter-toon",
+    "metadata": "upstream/tree-sitter-toon.json",
+    "original": "tree-sitter.json"
+  },
+  "tree-sitter-typescript": {
+    "version": "0.23.2",
+    "repository": "https://github.com/tree-sitter/tree-sitter-typescript",
+    "metadata": null,
+    "original": null
+  },
+  "tree-sitter-xml": {
+    "version": "0.7.0",
+    "repository": "https://github.com/tree-sitter-grammars/tree-sitter-xml",
+    "metadata": "upstream/tree-sitter-xml.json",
+    "original": "tree-sitter.json"
+  },
+  "tree-sitter-yaml": {
+    "version": "0.7.2",
+    "repository": "https://github.com/tree-sitter-grammars/tree-sitter-yaml",
+    "metadata": "upstream/tree-sitter-yaml.json",
+    "original": "tree-sitter.json"
+  }
+}

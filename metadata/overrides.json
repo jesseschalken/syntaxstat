@@ -1,0 +1,31 @@
+{
+  "python": {
+    "file-types": ["pyi", "pyw"],
+    "first-line-regex": "^#!.*\\b(?:python|pypy)(?:[0-9]+(?:\\.[0-9]+)*)?\\b"
+  },
+  "javascript": { "first-line-regex": "^#!.*\\b(?:node|nodejs)\\b" },
+  "cpp": {
+    "file-types": ["c++", "hh", "h++", "C", "H"],
+    "content-regex": "\\b(?:namespace|template|class)\\b|\\bstd::"
+  },
+  "fsharp": { "first-line-regex": "^#!.*\\b(?:dotnet\\s+fsi|fsi)\\b" },
+  "c-sharp": { "file-types": ["csx"] },
+  "clojure_orchard": {
+    "file-types": ["cljs", "cljc", "edn", "bb"],
+    "first-line-regex": "^#!.*\\b(?:clojure|bb)\\b"
+  },
+  "scala": {
+    "file-types": ["sc"],
+    "first-line-regex": "^#!.*\\b(?:scala|amm)\\b"
+  },
+  "kotlin": { "first-line-regex": "^#!.*\\b(?:kotlin|kscript)\\b" },
+  "java": { "first-line-regex": "^#!.*\\bjava\\b" },
+  "xml": {
+    "file-types": ["xaml", "axaml", "csproj", "fsproj", "vbproj", "props", "targets", "resx"],
+    "first-line-regex": "^\\s*<\\?xml\\b"
+  },
+  "yaml": { "first-line-regex": "^%YAML(?:\\s|$)" },
+  "ocaml": { "first-line-regex": "^#!.*\\bocaml\\b" },
+  "haskell": { "first-line-regex": "^#!.*\\b(?:runhaskell|runghc)\\b" },
+  "starlark": { "first-line-regex": "^#!.*\\bstarlark\\b" }
+}
