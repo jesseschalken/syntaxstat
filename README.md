@@ -7,8 +7,8 @@ tree-sitter and prints **after node count minus before node count**:
 +12
 ```
 
-Decreases print `-12`; equal counts print `+0`. Each comparison produces one
-line, with no filename, patch, or other output on stdout.
+Decreases print `-12`; equal counts print `+0`. Single-file comparisons produce
+one line. Comparing two directories produces a per-file report and total.
 
 ## Build and install
 
@@ -106,6 +106,72 @@ git-ast-count --help
 
 Options go before the filenames. Use `--` before filenames starting with a dash.
 If only one side can be identified, its grammar is used for both.
+
+## Use with git difftool
+
+For individual files, without saving any Git configuration:
+
+```sh
+git difftool --no-prompt --trust-exit-code --extcmd='git-ast-count --' -- '*.rs'
+```
+
+For one report covering all changed files:
+
+```sh
+git difftool --dir-diff --trust-exit-code --extcmd=git-ast-count
+```
+
+Add `--cached` to compare staged changes, or revisions such as `HEAD~1 HEAD`
+to compare commits. In directory mode, `--extcmd` must name the executable
+directly, without appended arguments or inner shell quotes. For example, from
+this project's directory on Windows:
+
+```powershell
+git difftool --dir-diff --trust-exit-code --extcmd=./target/release/git-ast-count.exe
+```
+
+An absolute executable path containing spaces can be passed as
+`--extcmd='C:/path with spaces/git-ast-count.exe'`. If you installed an earlier
+version with `cargo install`, reinstall it to use directory mode.
+
+## Directory reports
+
+The binary automatically selects directory mode when both arguments are
+directories, so it also works directly:
+
+```sh
+git-ast-count before-directory after-directory
+git-ast-count --language rust before-directory after-directory
+```
+
+Example output:
+
+```text
+ added.json   | +5
+ changed.json | +2
+ deleted.json | -5
+ readme.md    | skipped (unsupported language)
+ same.rs      | +0
+ 5 files changed, +2 nodes total (1 skipped)
+```
+
+Files are matched by relative path and listed in sorted order. Byte-identical
+files are omitted. Content changes with equal node counts, including comment
+edits, are listed with `+0`. Added and deleted files use zero nodes for the
+missing side, including when an existing file is empty. Renames appear as a
+deletion and an addition; no rename detection is performed.
+
+Changed unsupported files, files containing NUL bytes, and files that are not
+UTF-8 are listed as skipped. The total is the sum of the reported signed node
+deltas and excludes skipped files. The file count includes every listed path.
+Use `--language` to override detection for all text files in a direct directory
+comparison, or limit Git's pathspec to the languages you want to count.
+
+Traversal includes nested and hidden directories without applying ignore rules.
+File symlinks are followed, including the worktree links created by Git's
+`--symlinks` mode. Directory symlinks are not traversed. Broken symlinks,
+unreadable files, and filesystem entries such as devices or FIFOs produce an
+error, with no partial report. Successful directory comparisons exit with 0.
 
 ## Supported grammars
 
@@ -235,9 +301,9 @@ cargo run --example update_metadata --locked -- --check
 ```
 
 Tests cover exact counts and signed deltas, language grammars, error cases,
-metadata filename/first-line/content selection, and real Git driver invocations
-for modifications, additions, deletions, renames, and extensionless scripts.
-Git must be installed to run the integration tests.
+metadata filename/first-line/content selection, recursive directory reports,
+and real Git driver and `git difftool --dir-diff` invocations. Git must be
+installed to run the integration tests.
 
 After changing grammar dependency versions, refresh their metadata:
 

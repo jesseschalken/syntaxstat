@@ -613,3 +613,305 @@ fn works_as_an_actual_git_diff_driver() {
         "+0\n",
     );
 }
+
+struct Directories {
+    _directory: TempDir,
+    before: PathBuf,
+    after: PathBuf,
+}
+
+impl Directories {
+    fn new(before_files: &[(&str, &[u8])], after_files: &[(&str, &[u8])]) -> Self {
+        let directory = tempfile::Builder::new()
+            .prefix("ast directories ")
+            .tempdir()
+            .unwrap();
+        let before = directory.path().join("before");
+        let after = directory.path().join("after");
+        for (root, files) in [(&before, before_files), (&after, after_files)] {
+            fs::create_dir(root).unwrap();
+            for (name, content) in files {
+                let path = root.join(name);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, content).unwrap();
+            }
+        }
+        Self {
+            _directory: directory,
+            before,
+            after,
+        }
+    }
+}
+
+fn assert_report(output: Output, rows: &[(&str, &str)], summary: &str) {
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stderr.is_empty());
+    let report = String::from_utf8(output.stdout).unwrap();
+    let mut lines: Vec<_> = report.lines().collect();
+    assert_eq!(lines.pop(), Some(summary));
+    let actual: Vec<_> = lines
+        .into_iter()
+        .map(|line| {
+            let (path, change) = line.split_once(" | ").unwrap();
+            (path.trim(), change)
+        })
+        .collect();
+    assert_eq!(actual, rows);
+}
+
+#[test]
+fn directory_report_includes_each_changed_file_and_a_signed_total() {
+    let directories = Directories::new(
+        &[
+            ("changed.json", b"[1]"),
+            ("nested/deleted.json", b"[1]"),
+            ("empty-deleted.json", b""),
+            ("same-count.json", b"[1]"),
+            ("nested/unchanged.json", b"[1]"),
+        ],
+        &[
+            ("added with spaces.json", b"[1]"),
+            ("changed.json", b"[1,2]"),
+            ("empty-added.json", b""),
+            ("same-count.json", b"[200]"),
+            ("nested/unchanged.json", b"[1]"),
+        ],
+    );
+    assert_report(
+        run([&directories.before, &directories.after]),
+        &[
+            ("added with spaces.json", "+5"),
+            ("changed.json", "+2"),
+            ("empty-added.json", "+1"),
+            ("empty-deleted.json", "-1"),
+            ("nested/deleted.json", "-5"),
+            ("same-count.json", "+0"),
+        ],
+        " 6 files changed, +2 nodes total",
+    );
+    assert_report(
+        run([&directories.after, &directories.before]),
+        &[
+            ("added with spaces.json", "-5"),
+            ("changed.json", "-2"),
+            ("empty-added.json", "-1"),
+            ("empty-deleted.json", "+1"),
+            ("nested/deleted.json", "+5"),
+            ("same-count.json", "+0"),
+        ],
+        " 6 files changed, -2 nodes total",
+    );
+}
+
+#[test]
+fn directory_report_marks_skips_and_omits_identical_files() {
+    let directories = Directories::new(
+        &[
+            ("binary.rs", b"old"),
+            ("nul.json", b"[]"),
+            ("readme.md", b"old"),
+            ("unchanged.bin", &[0xff]),
+            ("code.json", b"[1]"),
+        ],
+        &[
+            ("binary.rs", &[0xff]),
+            ("nul.json", b"[\0]"),
+            ("readme.md", b"new"),
+            ("unchanged.bin", &[0xff]),
+            ("code.json", b"[1,2]"),
+        ],
+    );
+    assert_report(
+        run([&directories.before, &directories.after]),
+        &[
+            ("binary.rs", "skipped (binary or non-UTF-8)"),
+            ("code.json", "+2"),
+            ("nul.json", "skipped (binary or non-UTF-8)"),
+            ("readme.md", "skipped (unsupported language)"),
+        ],
+        " 4 files changed, +2 nodes total (3 skipped)",
+    );
+}
+
+#[test]
+fn directory_report_retains_comment_only_changes_as_zero() {
+    let directories = Directories::new(
+        &[("code.rs", b"fn main() {}")],
+        &[("code.rs", b"// New comment\nfn main() {}")],
+    );
+    assert_output(
+        run([&directories.before, &directories.after]),
+        " code.rs | +0\n 1 file changed, +0 nodes total\n",
+    );
+}
+
+#[test]
+fn directory_report_handles_empty_and_identical_directories() {
+    let directories = Directories::new(&[], &[]);
+    assert_output(
+        run([&directories.before, &directories.after]),
+        " 0 files changed, +0 nodes total\n",
+    );
+    let directories = Directories::new(&[("same.json", b"[1]")], &[("same.json", b"[1]")]);
+    assert_output(
+        run([&directories.before, &directories.after]),
+        " 0 files changed, +0 nodes total\n",
+    );
+    assert_output(
+        run([&directories.before, &directories.before]),
+        " 0 files changed, +0 nodes total\n",
+    );
+}
+
+#[test]
+fn directory_report_supports_language_overrides() {
+    let directories = Directories::new(&[("data.txt", b"[1]")], &[("data.txt", b"[1,2]")]);
+    assert_output(
+        run([
+            OsStr::new("--language"),
+            OsStr::new("json"),
+            directories.before.as_os_str(),
+            directories.after.as_os_str(),
+        ]),
+        " data.txt | +2\n 1 file changed, +2 nodes total\n",
+    );
+}
+
+#[test]
+fn directory_report_detects_extensionless_scripts_in_nested_paths() {
+    let directories = Directories::new(
+        &[("scripts/run", b"#!/usr/bin/env python3\nx = 1\n")],
+        &[
+            ("scripts/new", b"#!/usr/bin/env python3\nx = 1\n"),
+            ("scripts/run", b"#!/usr/bin/env python3\nx = 1\ny = 2\n"),
+        ],
+    );
+    assert_report(
+        run([&directories.before, &directories.after]),
+        &[("scripts/new", "+6"), ("scripts/run", "+5")],
+        " 2 files changed, +11 nodes total",
+    );
+}
+
+#[test]
+fn directory_report_handles_files_replaced_by_directories() {
+    let directories = Directories::new(
+        &[("entry.json", b"[1]")],
+        &[("entry.json/child.json", b"[1]")],
+    );
+    assert_report(
+        run([&directories.before, &directories.after]),
+        &[("entry.json", "-5"), ("entry.json/child.json", "+5")],
+        " 2 files changed, +0 nodes total",
+    );
+}
+
+#[test]
+fn rejects_mixed_file_and_directory_inputs_without_partial_output() {
+    let directories = Directories::new(&[("data.json", b"[1]")], &[]);
+    let file = directories.before.join("data.json");
+    for args in [[&file, &directories.after], [&directories.after, &file]] {
+        let output = run(args);
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("both paths must be directories"));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn directory_report_follows_file_symlinks_and_ignores_directory_cycles() {
+    use std::os::unix::fs::symlink;
+    let directories = Directories::new(&[], &[]);
+    let old_target = directories._directory.path().join("old-target");
+    let new_target = directories._directory.path().join("new-target");
+    fs::write(&old_target, "[1]").unwrap();
+    fs::write(&new_target, "[1,2]").unwrap();
+    symlink(old_target, directories.before.join("linked.json")).unwrap();
+    symlink(new_target, directories.after.join("linked.json")).unwrap();
+    symlink(&directories.before, directories.before.join("cycle")).unwrap();
+    symlink(&directories.after, directories.after.join("cycle")).unwrap();
+    assert_output(
+        run([&directories.before, &directories.after]),
+        " linked.json | +2\n 1 file changed, +2 nodes total\n",
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn directory_report_errors_on_broken_symlinks_without_partial_output() {
+    use std::os::unix::fs::symlink;
+    let directories = Directories::new(&[("a.json", b"[1]")], &[("a.json", b"[1,2]")]);
+    symlink("missing-target", directories.after.join("z.json")).unwrap();
+    let output = run([&directories.before, &directories.after]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("cannot inspect symlink"));
+}
+
+#[test]
+fn works_with_git_difftool_directory_mode() {
+    let directory = tempfile::Builder::new()
+        .prefix("ast dir difftool ")
+        .tempdir()
+        .unwrap();
+    let root = directory.path();
+    git(root, &["init", "--quiet"]);
+    for (name, contents) in [
+        ("a.json", "[1]"),
+        ("old.json", "[1]"),
+        ("readme.md", "old"),
+        ("same-count.rs", "fn main() {}"),
+    ] {
+        fs::write(root.join(name), contents).unwrap();
+    }
+    git(root, &["add", "."]);
+    git(
+        root,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "--quiet",
+            "--no-gpg-sign",
+            "-m",
+            "fixture",
+        ],
+    );
+    fs::write(root.join("a.json"), "[1,2]").unwrap();
+    fs::write(root.join("b.json"), "[1]").unwrap();
+    git(root, &["add", "b.json"]);
+    fs::remove_file(root.join("old.json")).unwrap();
+    fs::write(root.join("readme.md"), "new").unwrap();
+    fs::write(root.join("same-count.rs"), "// New comment\nfn main() {}").unwrap();
+    assert_report(
+        git(
+            root,
+            &[
+                "difftool",
+                "--dir-diff",
+                "--no-symlinks",
+                "--trust-exit-code",
+                "--extcmd",
+                binary(),
+                "HEAD",
+                "--",
+            ],
+        ),
+        &[
+            ("a.json", "+2"),
+            ("b.json", "+5"),
+            ("old.json", "-5"),
+            ("readme.md", "skipped (unsupported language)"),
+            ("same-count.rs", "+0"),
+        ],
+        " 5 files changed, +2 nodes total (1 skipped)",
+    );
+}

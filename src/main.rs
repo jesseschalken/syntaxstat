@@ -1,4 +1,5 @@
 mod detection;
+mod directory;
 mod language;
 
 use std::env;
@@ -16,6 +17,7 @@ const HELP: &str = "git-ast-count - report the signed change in syntax tree node
 
 USAGE:
     git-ast-count [--language LANGUAGE] BEFORE AFTER
+    git-ast-count [--language LANGUAGE] BEFORE_DIR AFTER_DIR
     git-ast-count [--language LANGUAGE] PATH OLD_FILE OLD_HEX OLD_MODE NEW_FILE NEW_HEX NEW_MODE [NEW_PATH RENAME_INFO]
 
 LANGUAGES:
@@ -30,10 +32,12 @@ Use -- before filenames that begin with a dash.
 Output is AFTER minus BEFORE, e.g. +12, -4, or +0, followed by a newline.
 Tree-sitter nodes include the root, punctuation, and error-recovery nodes.
 Comments and their children are excluded. /dev/null means zero nodes.
+Two directories produce a per-file report and a signed total. Identical files
+are omitted; changed unsupported or binary files are marked as skipped.
 Successful comparisons exit with 0; errors exit with 2.
 
 OPTIONS:
-    -l, --language LANGUAGE    Override the grammar for both files
+    -l, --language LANGUAGE    Override the grammar for all input files
     -h, --help                 Show this help
     -V, --version              Show the version
 ";
@@ -178,39 +182,60 @@ fn count_nodes(source: Option<&str>, language: SourceLanguage) -> Result<usize, 
     }
 }
 
-fn compare(comparison: Comparison) -> Result<i128, String> {
+fn compare_sources(
+    detector: &LanguageDetector,
+    language: Option<SourceLanguage>,
+    before_name: &Path,
+    after_name: &Path,
+    before_source: Option<&str>,
+    after_source: Option<&str>,
+) -> Result<Option<i128>, String> {
+    let before_language =
+        language.or_else(|| detector.detect(before_name, before_source.unwrap_or_default()));
+    let after_language =
+        language.or_else(|| detector.detect(after_name, after_source.unwrap_or_default()));
+    let Some(before_language) = before_language.or(after_language) else {
+        return Ok(None);
+    };
+    let after_language = after_language.unwrap_or(before_language);
+    let before = count_nodes(before_source, before_language)
+        .map_err(|error| format!("'{}': {error}", before_name.display()))?;
+    let after = count_nodes(after_source, after_language)
+        .map_err(|error| format!("'{}': {error}", after_name.display()))?;
+    Ok(Some(after as i128 - before as i128))
+}
+
+fn compare(comparison: Comparison) -> Result<String, String> {
+    let before_directory = comparison.before.is_dir();
+    let after_directory = comparison.after.is_dir();
+    if before_directory || after_directory {
+        if !before_directory || !after_directory {
+            return Err("both paths must be directories for a directory comparison".into());
+        }
+        return directory::compare(&comparison.before, &comparison.after, comparison.language);
+    }
     let before_source = read_source(&comparison.before)?;
     let after_source = read_source(&comparison.after)?;
     let detector = LanguageDetector::bundled()?;
-    let before_language = comparison.language.or_else(|| {
-        detector.detect(
-            &comparison.before_name,
-            before_source.as_deref().unwrap_or_default(),
-        )
-    });
-    let after_language = comparison.language.or_else(|| {
-        detector.detect(
-            &comparison.after_name,
-            after_source.as_deref().unwrap_or_default(),
-        )
-    });
-    let before_language = before_language.or(after_language).ok_or_else(|| format!(
+    let delta = compare_sources(
+        &detector,
+        comparison.language,
+        &comparison.before_name,
+        &comparison.after_name,
+        before_source.as_deref(),
+        after_source.as_deref(),
+    )?.ok_or_else(|| format!(
         "unsupported file type for '{}'; select a supported grammar with --language (see --help)",
         comparison.before_name.display()
     ))?;
-    let after_language = after_language.unwrap_or(before_language);
-    let before = count_nodes(before_source.as_deref(), before_language)
-        .map_err(|error| format!("'{}': {error}", comparison.before.display()))?;
-    let after = count_nodes(after_source.as_deref(), after_language)
-        .map_err(|error| format!("'{}': {error}", comparison.after.display()))?;
-    Ok(after as i128 - before as i128)
+    Ok(format!("{delta:+}\n"))
 }
 
 fn run() -> Result<(), String> {
     let output = match parse_args(env::args_os().skip(1))? {
         Command::Help => HELP.to_owned(),
         Command::Version => format!("git-ast-count {}\n", env!("CARGO_PKG_VERSION")),
-        Command::Compare(comparison) => format!("{:+}\n", compare(comparison)?),
+        Command::Compare(comparison) => compare(comparison)?,
     };
     io::stdout()
         .lock()
