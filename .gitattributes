@@ -1,5 +1,3 @@
-# Keep generated metadata deterministic across platforms.
-metadata/upstream/*.json -text
 # Preserve pinned upstream Objective-C++ sources byte for byte.
 vendor/tree-sitter-objcpp/src/*.c -text
 vendor/tree-sitter-objcpp/src/tree_sitter/*.h -text

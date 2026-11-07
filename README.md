@@ -297,16 +297,17 @@ text in string values is counted as data.
 
 ## Language detection
 
-The binary embeds reduced `tree-sitter.json` snapshots from the grammar packages
-selected by `Cargo.lock`. Each snapshot contains only `grammars` with `name`,
+During compilation, `build.rs` extracts `tree-sitter.json` from the grammar
+packages selected by `Cargo.lock`. The generated metadata contains only `grammars` with `name`,
 `file-types`, `first-line-regex`, and `content-regex` fields. Optional fields are
 omitted when absent. Detection rules retain their upstream values and order;
 package metadata, scopes, query paths, and binding settings are discarded.
 
-The metadata lives in three places:
+The metadata comes from three places:
 
-- `metadata/upstream/`: reduced detection metadata from the bundled grammar packages.
-  `metadata/sources.json` records the package versions and repositories.
+- The grammar dependencies' `tree-sitter.json` files: extracted and reduced
+  into Cargo's `OUT_DIR`, then embedded in the binary. No snapshots are saved
+  in the source tree.
 - `metadata/fallbacks.json`: rules for packages that omit `tree-sitter.json`,
   including F#, Starlark, TypeScript, Swift, Perl, Objective-C, SQL, Elixir,
   Erlang, Fortran, Nix, and Protocol Buffers. A fallback is used only when its
@@ -318,8 +319,9 @@ The metadata lives in three places:
 Upstream entries for parsers we do not bundle, such as DTD, PHP-only, and OCaml type
 expressions, are ignored. Parser functions remain linked into the binary;
 no `Loader` is constructed, and no grammars are discovered, compiled, or loaded
-from disk at runtime. `build.rs` embeds the vendored files without accessing the
-Cargo registry or network.
+from disk at runtime. `build.rs` uses `cargo metadata --locked --offline` to
+locate the direct grammar dependencies already downloaded by Cargo, including
+aliased packages and local paths. It reads their metadata without network access.
 
 Selection uses this order:
 
@@ -392,7 +394,6 @@ This output is a metric for human inspection and cannot be applied as a patch.
 cargo fmt --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --all-targets --locked
-cargo run --example update_metadata --locked -- --check
 ```
 
 Tests cover exact counts and signed deltas, language grammars, error cases,
@@ -400,21 +401,13 @@ metadata filename/first-line/content selection, recursive directory reports,
 and real Git driver and `git difftool --dir-diff` invocations. Git must be
 installed to run the integration tests.
 
-After changing grammar dependency versions, refresh their metadata:
-
-```sh
-cargo run --example update_metadata --locked
-```
-
-The updater uses `cargo metadata --locked --offline` to find the direct grammar
-dependencies, extracts the detection fields from their `tree-sitter.json` files, updates
-`metadata/sources.json`, and removes obsolete vendored JSON files. It does not
-download anything; run `cargo fetch --locked` first if dependencies are not
-cached. Its `--check` mode verifies the reduced snapshots against the locked packages
-without modifying files. Commit the refreshed files with `Cargo.lock`.
+Metadata extraction runs automatically during builds. Changing `Cargo.toml`,
+`Cargo.lock`, or a dependency's metadata triggers regeneration. No manual
+refresh command is needed. For an offline build, run `cargo fetch --locked`
+while online first if dependencies are not cached.
 
 Grammar dependencies may use Cargo aliases (Perl uses `ts-parser-perl` under
-the `tree-sitter-perl` alias) or local paths (Objective-C++); the updater
+the `tree-sitter-perl` alias) or local paths (Objective-C++); extraction
 includes both. Local Objective-C++ source updates must follow its vendor README.
 
 Edit `metadata/overrides.json` for project-specific aliases or detection hints;
