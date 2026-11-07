@@ -23,18 +23,17 @@ impl LanguageDetector {
     fn from_rules(rules: &[Rule]) -> Result<Self, String> {
         let candidates = rules
             .iter()
-            .map(|(name, language, file_types, first_line, content)| {
+            .map(|rule| {
                 let compile_regex = |pattern: Option<&str>| {
-                    pattern
-                        .map(Regex::new)
-                        .transpose()
-                        .map_err(|error| format!("invalid detection regex for '{name}': {error}"))
+                    pattern.map(Regex::new).transpose().map_err(|error| {
+                        format!("invalid detection regex for '{}': {error}", rule.name)
+                    })
                 };
                 Ok(Candidate {
-                    file_types,
-                    language: (*language).into(),
-                    first_line: compile_regex(*first_line)?,
-                    content: compile_regex(*content)?,
+                    file_types: rule.file_types,
+                    language: rule.language.into(),
+                    first_line: compile_regex(rule.first_line)?,
+                    content: compile_regex(rule.content)?,
                 })
             })
             .collect::<Result<_, String>>()?;
@@ -102,7 +101,7 @@ impl Candidate {
 #[cfg(test)]
 mod tests {
     use super::LanguageDetector;
-    use crate::detection_rules::RULES;
+    use crate::detection_rules::{RULES, Rule};
     use crate::language::from_name;
     use std::path::Path;
 
@@ -113,10 +112,10 @@ mod tests {
     #[test]
     fn every_grammar_has_a_loadable_parser() {
         let mut parser = tree_sitter::Parser::new();
-        for (name, language, _, _, _) in RULES {
+        for rule in RULES {
             parser
-                .set_language(&(*language).into())
-                .unwrap_or_else(|error| panic!("{name}: {error}"));
+                .set_language(&rule.language.into())
+                .unwrap_or_else(|error| panic!("{}: {error}", rule.name));
         }
     }
 
@@ -283,14 +282,20 @@ mod tests {
     #[test]
     fn longer_filename_suffixes_take_priority() {
         let detector = LanguageDetector::from_rules(&[
-            ("python", tree_sitter_python::LANGUAGE, &["py"], None, None),
-            (
-                "javascript",
-                tree_sitter_javascript::LANGUAGE,
-                &["special.py"],
-                None,
-                None,
-            ),
+            Rule {
+                name: "python",
+                language: tree_sitter_python::LANGUAGE,
+                file_types: &["py"],
+                first_line: None,
+                content: None,
+            },
+            Rule {
+                name: "javascript",
+                language: tree_sitter_javascript::LANGUAGE,
+                file_types: &["special.py"],
+                first_line: None,
+                content: None,
+            },
         ])
         .unwrap();
         assert_eq!(
@@ -310,20 +315,20 @@ mod tests {
     #[test]
     fn content_match_length_and_catalog_order_break_ties() {
         let detector = LanguageDetector::from_rules(&[
-            (
-                "python",
-                tree_sitter_python::LANGUAGE,
-                &["src"],
-                None,
-                Some("hello"),
-            ),
-            (
-                "javascript",
-                tree_sitter_javascript::LANGUAGE,
-                &["src"],
-                None,
-                Some("hello world"),
-            ),
+            Rule {
+                name: "python",
+                language: tree_sitter_python::LANGUAGE,
+                file_types: &["src"],
+                first_line: None,
+                content: Some("hello"),
+            },
+            Rule {
+                name: "javascript",
+                language: tree_sitter_javascript::LANGUAGE,
+                file_types: &["src"],
+                first_line: None,
+                content: Some("hello world"),
+            },
         ])
         .unwrap();
         assert_eq!(
@@ -343,13 +348,13 @@ mod tests {
     #[test]
     fn rejects_invalid_regexes() {
         assert!(
-            LanguageDetector::from_rules(&[(
-                "python",
-                tree_sitter_python::LANGUAGE,
-                &[],
-                Some("["),
-                None
-            )])
+            LanguageDetector::from_rules(&[Rule {
+                name: "python",
+                language: tree_sitter_python::LANGUAGE,
+                file_types: &[],
+                first_line: Some("["),
+                content: None,
+            }])
             .err()
             .unwrap()
             .contains("invalid detection regex")

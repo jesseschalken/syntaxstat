@@ -3,9 +3,9 @@ use tree_sitter::Language;
 pub fn from_name(name: &str) -> Language {
     crate::detection_rules::RULES
         .iter()
-        .find(|rule| rule.0 == name)
+        .find(|rule| rule.name == name)
         .unwrap_or_else(|| panic!("unsupported grammar '{name}'"))
-        .1
+        .language
         .into()
 }
 
