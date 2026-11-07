@@ -1,7 +1,7 @@
 use tree_sitter::Language;
 
-pub fn from_name(name: &str) -> Result<Language, String> {
-    Ok(match name {
+pub fn from_name(name: &str) -> Language {
+    match name {
         "rust" => tree_sitter_rust::LANGUAGE,
         "python" => tree_sitter_python::LANGUAGE,
         "javascript" => tree_sitter_javascript::LANGUAGE,
@@ -19,10 +19,12 @@ pub fn from_name(name: &str) -> Result<Language, String> {
         "kotlin" => tree_sitter_kotlin_ng::LANGUAGE,
         "java" => tree_sitter_java::LANGUAGE,
         "xml" => tree_sitter_xml::LANGUAGE_XML,
+        "dtd" => tree_sitter_xml::LANGUAGE_DTD,
         "yaml" => tree_sitter_yaml::LANGUAGE,
         "toon" => tree_sitter_toon::LANGUAGE,
         "ocaml" => tree_sitter_ocaml::LANGUAGE_OCAML,
         "ocaml_interface" => tree_sitter_ocaml::LANGUAGE_OCAML_INTERFACE,
+        "ocaml_type" => tree_sitter_ocaml::LANGUAGE_OCAML_TYPE,
         "haskell" => tree_sitter_haskell::LANGUAGE,
         "starlark" => tree_sitter_starlark::LANGUAGE,
         "swift" => tree_sitter_swift::LANGUAGE,
@@ -34,6 +36,7 @@ pub fn from_name(name: &str) -> Result<Language, String> {
         "lua" => tree_sitter_lua::LANGUAGE,
         "ruby" => tree_sitter_ruby::LANGUAGE,
         "php" => tree_sitter_php::LANGUAGE_PHP,
+        "php_only" => tree_sitter_php::LANGUAGE_PHP_ONLY,
         "bash" => tree_sitter_bash::LANGUAGE,
         "powershell" => tree_sitter_powershell::LANGUAGE,
         "html" => tree_sitter_html::LANGUAGE,
@@ -53,9 +56,9 @@ pub fn from_name(name: &str) -> Result<Language, String> {
         "nix" => tree_sitter_nix::LANGUAGE,
         "solidity" => tree_sitter_solidity::LANGUAGE,
         "proto" => tree_sitter_proto::LANGUAGE,
-        _ => return Err(format!("unsupported language '{name}'")),
+        _ => panic!("unsupported grammar '{name}'"),
     }
-    .into())
+    .into()
 }
 
 #[cfg(test)]
@@ -65,13 +68,18 @@ mod tests {
     use std::path::Path;
 
     fn language(name: &str) -> tree_sitter::Language {
-        from_name(name).unwrap()
+        from_name(name)
     }
 
     #[test]
-    fn shared_parser_and_unknown_grammar_names() {
+    fn shared_parser_grammar_names() {
         assert_eq!(language("hcl"), language("terraform"));
-        assert!(from_name("csharp").is_err());
+    }
+
+    #[test]
+    #[should_panic(expected = "unsupported grammar 'csharp'")]
+    fn unknown_grammar_names_panic() {
+        from_name("csharp");
     }
     use tree_sitter::Parser;
 
@@ -85,6 +93,7 @@ mod tests {
             ("sample.ts", "const x: number = 1;"),
             ("sample.tsx", "const view = <div>Hello</div>;"),
             ("sample.json", "[1, 2]"),
+            ("sample.dtd", "<!ELEMENT greeting (#PCDATA)>"),
             ("sample.c", "int main(void) { return 0; }"),
             (
                 "sample.cpp",

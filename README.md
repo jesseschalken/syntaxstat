@@ -66,6 +66,7 @@ Add the desired patterns to that repository's `.gitattributes`, for example:
 *.kts  diff=astsizediff
 *.java diff=astsizediff
 *.xml  diff=astsizediff
+*.dtd  diff=astsizediff
 *.yaml diff=astsizediff
 *.yml  diff=astsizediff
 *.toon diff=astsizediff
@@ -236,6 +237,7 @@ error, with no partial report. Successful directory comparisons exit with 0.
 | `kotlin` | `.kt`, `.kts` |
 | `java` | `.java` |
 | `xml` | `.xml`, `.xsd`, `.xsl`, `.xslt`, `.svg`, `.rng`, `.xaml`, `.axaml`, `.csproj`, `.fsproj`, `.vbproj`, `.props`, `.targets`, `.resx` |
+| `dtd` | `.dtd` |
 | `yaml` | `.yaml`, `.yml` |
 | `toon` | `.toon` |
 | `ocaml` | `.ml` |
@@ -312,8 +314,8 @@ The metadata comes from three places:
   Rules are typed Rust constants. File types are added to
   upstream lists; regex overrides replace the corresponding upstream rule.
 
-Upstream entries for parsers we do not bundle, such as DTD, PHP-only, and OCaml type
-expressions, are ignored. Parser functions remain linked into the binary;
+Upstream parser entries include PHP-only and OCaml type expressions, which have
+no filename rules in their metadata. Parser functions remain linked into the binary;
 no `Loader` is constructed, and no grammars are discovered, compiled, or loaded
 from disk at runtime. `build.rs` uses `cargo metadata --locked --offline` to
 locate the direct grammar dependencies already downloaded by Cargo, including

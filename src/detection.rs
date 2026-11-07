@@ -25,10 +25,6 @@ fn merge_metadata(
             .map_err(|error| format!("{filename}: {error}"))?
             .grammars
         {
-            // A package may also describe parsers we do not bundle (DTD, OCaml types).
-            if from_name(&grammar.name).is_err() {
-                continue;
-            }
             if grammars
                 .iter()
                 .any(|existing| existing.name == grammar.name)
@@ -43,7 +39,6 @@ fn merge_metadata(
     }
     for rule in fallbacks {
         let grammar = rule.to_grammar();
-        from_name(&grammar.name)?;
         if !grammars
             .iter()
             .any(|existing| existing.name == grammar.name)
@@ -100,7 +95,7 @@ impl LanguageDetector {
         let candidates = grammars
             .into_iter()
             .map(|grammar| {
-                let language = from_name(&grammar.name)?;
+                let language = from_name(&grammar.name);
                 let compile_regex = |pattern: &Option<String>| {
                     pattern
                         .as_deref()
@@ -208,13 +203,30 @@ fn select_by_content<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::{LanguageDetector, merge_metadata};
-    use crate::detection_rules::Rule;
+    use super::{LanguageDetector, UPSTREAM_METADATA, merge_metadata, parse_metadata};
+    use crate::detection_rules::{FALLBACKS, Rule};
     use crate::language::from_name;
     use std::path::Path;
 
     fn language(name: &str) -> tree_sitter::Language {
-        from_name(name).unwrap()
+        from_name(name)
+    }
+
+    #[test]
+    fn every_embedded_and_fallback_grammar_has_a_loadable_parser() {
+        let mut parser = tree_sitter::Parser::new();
+        for (file, json) in UPSTREAM_METADATA {
+            for grammar in parse_metadata(json).unwrap().grammars {
+                parser
+                    .set_language(&from_name(&grammar.name))
+                    .unwrap_or_else(|error| panic!("{file}: {}: {error}", grammar.name));
+            }
+        }
+        for rule in FALLBACKS {
+            parser
+                .set_language(&from_name(rule.name))
+                .unwrap_or_else(|error| panic!("fallback {}: {error}", rule.name));
+        }
     }
 
     #[test]
@@ -391,8 +403,7 @@ mod tests {
     #[test]
     fn fallbacks_apply_only_when_the_upstream_grammar_is_absent() {
         let upstream = metadata(serde_json::json!([
-            { "name": "python", "scope": "source.python", "file-types": ["new"] },
-            { "name": "unbundled", "scope": "source.unbundled", "file-types": ["unbundled"] }
+            { "name": "python", "scope": "source.python", "file-types": ["new"] }
         ]));
         let fallbacks = &[
             Rule::new("python").files(&["old"]),
@@ -411,7 +422,6 @@ mod tests {
             Some(language("typescript"))
         );
         assert_eq!(detector.detect(Path::new("script.old"), ""), None);
-        assert_eq!(detector.detect(Path::new("script.unbundled"), ""), None);
     }
 
     #[test]
@@ -425,8 +435,10 @@ mod tests {
             detector.detect(Path::new("module.hs-boot"), ""),
             Some(language("haskell"))
         );
-        // The upstream XML package also describes DTD, which we do not bundle.
-        assert_eq!(detector.detect(Path::new("schema.dtd"), ""), None);
+        assert_eq!(
+            detector.detect(Path::new("schema.dtd"), ""),
+            Some(language("dtd"))
+        );
     }
 
     #[test]
@@ -482,7 +494,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_invalid_regexes_and_unbundled_grammar_names() {
+    fn rejects_invalid_regexes() {
         let json = metadata(serde_json::json!([
             { "name": "python", "scope": "source.python", "first-line-regex": "[" }
         ]));
@@ -491,15 +503,6 @@ mod tests {
                 .err()
                 .unwrap()
                 .contains("invalid detection regex")
-        );
-        let json = metadata(serde_json::json!([
-            { "name": "unbundled", "scope": "source.unbundled" }
-        ]));
-        assert!(
-            LanguageDetector::from_json(&json)
-                .err()
-                .unwrap()
-                .contains("unsupported language")
         );
     }
 }
