@@ -19,7 +19,7 @@ impl LanguageDetector {
     pub fn bundled() -> Result<Self, String> {
         let candidates = RULES
             .iter()
-            .map(|(language, file_types, first_line, content)| {
+            .map(|rule| {
                 let compile_regex = |pattern: Option<&str>| {
                     pattern
                         .map(Regex::new)
@@ -27,10 +27,10 @@ impl LanguageDetector {
                         .map_err(|error| format!("invalid detection regex: {error}"))
                 };
                 Ok(Candidate {
-                    file_types,
-                    language: (*language).into(),
-                    first_line: compile_regex(*first_line)?,
-                    content: compile_regex(*content)?,
+                    file_types: rule.file_types,
+                    language: rule.language.into(),
+                    first_line: compile_regex(rule.first_line)?,
+                    content: compile_regex(rule.content)?,
                 })
             })
             .collect::<Result<_, String>>()?;
