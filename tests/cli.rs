@@ -6,7 +6,7 @@ use std::process::{Command, Output};
 use tempfile::TempDir;
 
 fn binary() -> &'static str {
-    env!("CARGO_BIN_EXE_git-ast-count")
+    env!("CARGO_BIN_EXE_astsizediff")
 }
 
 fn run(args: impl IntoIterator<Item = impl AsRef<OsStr>>) -> Output {
@@ -773,7 +773,7 @@ fn works_as_an_actual_git_diff_driver() {
     git(root, &["init", "--quiet"]);
     fs::write(
         root.join(".gitattributes"),
-        "*.json diff=ast-count\nscript diff=ast-count\na-unsupported.md diff=ast-count\n",
+        "*.json diff=astsizediff\nscript diff=astsizediff\na-unsupported.md diff=astsizediff\n",
     )
     .unwrap();
     // Git interprets driver commands through a shell, so quote paths with spaces.
@@ -782,11 +782,11 @@ fn works_as_an_actual_git_diff_driver() {
         root,
         &[
             "config",
-            "diff.ast-count.command",
+            "diff.astsizediff.command",
             &format!("'{executable}' --"),
         ],
     );
-    git(root, &["config", "diff.ast-count.trustExitCode", "false"]);
+    git(root, &["config", "diff.astsizediff.trustExitCode", "false"]);
     let file = root.join("data with spaces.json");
     fs::write(&file, "[1]").unwrap();
     let script = root.join("script");
@@ -819,7 +819,7 @@ fn works_as_an_actual_git_diff_driver() {
             root,
             &[
                 "-c",
-                "diff.ast-count.trustExitCode=true",
+                "diff.astsizediff.trustExitCode=true",
                 "diff",
                 "--ext-diff",
                 "--",

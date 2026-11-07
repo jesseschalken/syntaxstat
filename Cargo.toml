@@ -1,5 +1,5 @@
 [package]
-name = "git-ast-count"
+name = "astsizediff"
 version = "0.1.0"
 edition = "2024"
 description = "A Git diff driver that reports the change in tree-sitter syntax node counts"

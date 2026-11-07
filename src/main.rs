@@ -15,8 +15,8 @@ use detection::LanguageDetector;
 use language::SourceLanguage;
 use tree_sitter::Parser;
 
-const USAGE: &str = "usage: git-ast-count [--] BEFORE AFTER
-       git-ast-count [--] PATH OLD_FILE OLD_HEX OLD_MODE NEW_FILE NEW_HEX NEW_MODE [NEW_PATH RENAME_INFO]";
+const USAGE: &str = "usage: astsizediff [--] BEFORE AFTER
+       astsizediff [--] PATH OLD_FILE OLD_HEX OLD_MODE NEW_FILE NEW_HEX NEW_MODE [NEW_PATH RENAME_INFO]";
 
 struct Comparison {
     before: PathBuf,
@@ -195,7 +195,7 @@ fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("git-ast-count: {error}");
+            eprintln!("astsizediff: {error}");
             ExitCode::from(2)
         }
     }

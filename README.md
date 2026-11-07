@@ -1,4 +1,4 @@
-# git-ast-count
+# astsizediff
 
 A Rust binary and Git diff driver that parses both versions of a file with
 tree-sitter and prints **after node count minus before node count**:
@@ -21,7 +21,7 @@ cargo build --release --locked
 cargo install --path . --locked
 ```
 
-The binary is `target/release/git-ast-count` (`.exe` on Windows). `cargo install`
+The binary is `target/release/astsizediff` (`.exe` on Windows). `cargo install`
 puts it in Cargo's bin directory; make sure that directory is on `PATH`.
 
 ## Configure as a Git diff driver
@@ -29,93 +29,98 @@ puts it in Cargo's bin directory; make sure that directory is on `PATH`.
 In the repository where you want to use it:
 
 ```sh
-git config diff.ast-count.command 'git-ast-count --'
-git config diff.ast-count.trustExitCode false
+git config diff.astsizediff.command 'astsizediff --'
+git config diff.astsizediff.trustExitCode false
 ```
+
+If you previously configured the `ast-count` driver, reinstall the renamed
+binary and update existing `.gitattributes` entries to `diff=astsizediff`.
+Alternatively, keep those entries and run
+`git config diff.ast-count.command 'astsizediff --'` in that repository.
 
 Add the desired patterns to that repository's `.gitattributes`, for example:
 
 ```gitattributes
-*.rs   diff=ast-count
-*.py   diff=ast-count
-*.js   diff=ast-count
-*.jsx  diff=ast-count
-*.ts   diff=ast-count
-*.tsx  diff=ast-count
-*.json diff=ast-count
-*.c    diff=ast-count
-*.h    diff=ast-count
-*.cpp  diff=ast-count
-*.hpp  diff=ast-count
-*.go   diff=ast-count
-*.fs   diff=ast-count
-*.fsx  diff=ast-count
-*.fsi  diff=ast-count
-*.cs   diff=ast-count
-*.clj  diff=ast-count
-*.cljs diff=ast-count
-*.cljc diff=ast-count
-*.edn  diff=ast-count
-*.scala diff=ast-count
-*.kt   diff=ast-count
-*.kts  diff=ast-count
-*.java diff=ast-count
-*.xml  diff=ast-count
-*.yaml diff=ast-count
-*.yml  diff=ast-count
-*.toon diff=ast-count
-*.ml   diff=ast-count
-*.mli  diff=ast-count
-*.hs   diff=ast-count
-*.bzl  diff=ast-count
-*.star diff=ast-count
-*.bazel diff=ast-count
-BUILD diff=ast-count
-WORKSPACE diff=ast-count
-*.swift diff=ast-count
-*.dart diff=ast-count
-*.pl diff=ast-count
-*.pm diff=ast-count
-*.m diff=ast-count
-*.cmake diff=ast-count
-CMakeLists.txt diff=ast-count
-*.mk diff=ast-count
-*.mak diff=ast-count
-Makefile diff=ast-count
-GNUmakefile diff=ast-count
-*.lua diff=ast-count
-*.rb diff=ast-count
-Gemfile diff=ast-count
-Rakefile diff=ast-count
-*.php diff=ast-count
-*.sh diff=ast-count
-*.bash diff=ast-count
-*.ps1 diff=ast-count
-*.psm1 diff=ast-count
-*.psd1 diff=ast-count
-*.html diff=ast-count
-*.css diff=ast-count
-*.sql diff=ast-count
-*.r diff=ast-count
-*.R diff=ast-count
-*.jl diff=ast-count
-*.ex diff=ast-count
-*.exs diff=ast-count
-*.erl diff=ast-count
-*.hrl diff=ast-count
-*.zig diff=ast-count
-*.toml diff=ast-count
-Dockerfile diff=ast-count
-Containerfile diff=ast-count
-*.f diff=ast-count
-*.f90 diff=ast-count
-*.F90 diff=ast-count
-*.hcl diff=ast-count
-*.tf diff=ast-count
-*.tfvars diff=ast-count
-*.nix diff=ast-count
-*.sol diff=ast-count
-*.proto diff=ast-count
+*.rs   diff=astsizediff
+*.py   diff=astsizediff
+*.js   diff=astsizediff
+*.jsx  diff=astsizediff
+*.ts   diff=astsizediff
+*.tsx  diff=astsizediff
+*.json diff=astsizediff
+*.c    diff=astsizediff
+*.h    diff=astsizediff
+*.cpp  diff=astsizediff
+*.hpp  diff=astsizediff
+*.go   diff=astsizediff
+*.fs   diff=astsizediff
+*.fsx  diff=astsizediff
+*.fsi  diff=astsizediff
+*.cs   diff=astsizediff
+*.clj  diff=astsizediff
+*.cljs diff=astsizediff
+*.cljc diff=astsizediff
+*.edn  diff=astsizediff
+*.scala diff=astsizediff
+*.kt   diff=astsizediff
+*.kts  diff=astsizediff
+*.java diff=astsizediff
+*.xml  diff=astsizediff
+*.yaml diff=astsizediff
+*.yml  diff=astsizediff
+*.toon diff=astsizediff
+*.ml   diff=astsizediff
+*.mli  diff=astsizediff
+*.hs   diff=astsizediff
+*.bzl  diff=astsizediff
+*.star diff=astsizediff
+*.bazel diff=astsizediff
+BUILD diff=astsizediff
+WORKSPACE diff=astsizediff
+*.swift diff=astsizediff
+*.dart diff=astsizediff
+*.pl diff=astsizediff
+*.pm diff=astsizediff
+*.m diff=astsizediff
+*.cmake diff=astsizediff
+CMakeLists.txt diff=astsizediff
+*.mk diff=astsizediff
+*.mak diff=astsizediff
+Makefile diff=astsizediff
+GNUmakefile diff=astsizediff
+*.lua diff=astsizediff
+*.rb diff=astsizediff
+Gemfile diff=astsizediff
+Rakefile diff=astsizediff
+*.php diff=astsizediff
+*.sh diff=astsizediff
+*.bash diff=astsizediff
+*.ps1 diff=astsizediff
+*.psm1 diff=astsizediff
+*.psd1 diff=astsizediff
+*.html diff=astsizediff
+*.css diff=astsizediff
+*.sql diff=astsizediff
+*.r diff=astsizediff
+*.R diff=astsizediff
+*.jl diff=astsizediff
+*.ex diff=astsizediff
+*.exs diff=astsizediff
+*.erl diff=astsizediff
+*.hrl diff=astsizediff
+*.zig diff=astsizediff
+*.toml diff=astsizediff
+Dockerfile diff=astsizediff
+Containerfile diff=astsizediff
+*.f diff=astsizediff
+*.f90 diff=astsizediff
+*.F90 diff=astsizediff
+*.hcl diff=astsizediff
+*.tf diff=astsizediff
+*.tfvars diff=astsizediff
+*.nix diff=astsizediff
+*.sol diff=astsizediff
+*.proto diff=astsizediff
 ```
 
 Then use `git diff` as usual, or `git diff --cached` for staged changes.
@@ -134,9 +139,9 @@ the `OVERRIDES` constant in `src/detection_rules.rs`; rebuild after editing it.
 ## Compare files directly
 
 ```sh
-git-ast-count before.rs after.rs
-git-ast-count /dev/null added.rs
-git-ast-count deleted.rs /dev/null
+astsizediff before.rs after.rs
+astsizediff /dev/null added.rs
+astsizediff deleted.rs /dev/null
 ```
 
 The binary accepts input paths or Git's external diff arguments, with no command
@@ -150,13 +155,13 @@ stdout and exits with 0, so Git continues processing the remaining files.
 For individual files, without saving any Git configuration:
 
 ```sh
-git difftool --no-prompt --trust-exit-code --extcmd='git-ast-count --' -- '*.rs'
+git difftool --no-prompt --trust-exit-code --extcmd='astsizediff --' -- '*.rs'
 ```
 
 For one report covering all changed files:
 
 ```sh
-git difftool --dir-diff --trust-exit-code --extcmd=git-ast-count
+git difftool --dir-diff --trust-exit-code --extcmd=astsizediff
 ```
 
 Add `--cached` to compare staged changes, or revisions such as `HEAD~1 HEAD`
@@ -165,11 +170,11 @@ directly, without appended arguments or inner shell quotes. For example, from
 this project's directory on Windows:
 
 ```powershell
-git difftool --dir-diff --trust-exit-code --extcmd=./target/release/git-ast-count.exe
+git difftool --dir-diff --trust-exit-code --extcmd=./target/release/astsizediff.exe
 ```
 
 An absolute executable path containing spaces can be passed as
-`--extcmd='C:/path with spaces/git-ast-count.exe'`. If you installed an earlier
+`--extcmd='C:/path with spaces/astsizediff.exe'`. If you installed an earlier
 version with `cargo install`, reinstall it to use directory mode.
 
 ## Directory reports
@@ -178,7 +183,7 @@ The binary automatically selects directory mode when both arguments are
 directories, so it also works directly:
 
 ```sh
-git-ast-count before-directory after-directory
+astsizediff before-directory after-directory
 ```
 
 Example output:
