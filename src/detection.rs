@@ -1,80 +1,11 @@
 use std::path::Path;
 
-use crate::detection_rules::{FALLBACKS, OVERRIDES, Rule};
+use crate::detection_rules::{RULES, Rule};
 use regex::Regex;
 use tree_sitter::Language;
 
-use crate::language::from_name;
-use crate::metadata::{Grammar, LanguageMetadata};
-
-include!(concat!(env!("OUT_DIR"), "/upstream_metadata.rs"));
-
-fn parse_metadata(json: &str) -> Result<LanguageMetadata, String> {
-    serde_json::from_str(json)
-        .map_err(|error| format!("invalid bundled language metadata: {error}"))
-}
-
-fn merge_metadata(
-    upstream: &[(&str, &str)],
-    fallbacks: &[Rule],
-    overrides: &[Rule],
-) -> Result<Vec<Grammar>, String> {
-    let mut grammars: Vec<Grammar> = Vec::new();
-    for (filename, json) in upstream {
-        for grammar in parse_metadata(json)
-            .map_err(|error| format!("{filename}: {error}"))?
-            .grammars
-        {
-            if grammars
-                .iter()
-                .any(|existing| existing.name == grammar.name)
-            {
-                return Err(format!(
-                    "duplicate upstream metadata for '{}'",
-                    grammar.name
-                ));
-            }
-            grammars.push(grammar);
-        }
-    }
-    for rule in fallbacks {
-        let grammar = rule.to_grammar();
-        if !grammars
-            .iter()
-            .any(|existing| existing.name == grammar.name)
-        {
-            grammars.push(grammar);
-        }
-    }
-    for config in overrides {
-        let name = config.name;
-        let grammar = grammars
-            .iter_mut()
-            .find(|grammar| grammar.name == name)
-            .ok_or_else(|| format!("metadata override has no bundled grammar: '{name}'"))?;
-        if !config.file_types.is_empty() {
-            for file_type in config.file_types {
-                if !grammar
-                    .file_types
-                    .iter()
-                    .any(|existing| existing == file_type)
-                {
-                    grammar.file_types.push((*file_type).into());
-                }
-            }
-        }
-        if config.first_line_regex.is_some() {
-            grammar.first_line_regex = config.first_line_regex.map(str::to_owned);
-        }
-        if config.content_regex.is_some() {
-            grammar.content_regex = config.content_regex.map(str::to_owned);
-        }
-    }
-    Ok(grammars)
-}
-
 struct Candidate {
-    grammar: Grammar,
+    file_types: &'static [&'static str],
     language: Language,
     first_line: Option<Regex>,
     content: Option<Regex>,
@@ -86,35 +17,24 @@ pub struct LanguageDetector {
 
 impl LanguageDetector {
     pub fn bundled() -> Result<Self, String> {
-        Self::from_grammars(merge_metadata(UPSTREAM_METADATA, FALLBACKS, OVERRIDES)?)
+        Self::from_rules(RULES)
     }
 
-    #[cfg(test)]
-    fn from_json(json: &str) -> Result<Self, String> {
-        Self::from_grammars(parse_metadata(json)?.grammars)
-    }
-
-    fn from_grammars(grammars: Vec<Grammar>) -> Result<Self, String> {
-        let candidates = grammars
-            .into_iter()
-            .map(|grammar| {
-                let language = from_name(&grammar.name);
-                let compile_regex = |pattern: &Option<String>| {
+    fn from_rules(rules: &[Rule]) -> Result<Self, String> {
+        let candidates = rules
+            .iter()
+            .map(|(name, language, file_types, first_line, content)| {
+                let compile_regex = |pattern: Option<&str>| {
                     pattern
-                        .as_deref()
                         .map(Regex::new)
                         .transpose()
-                        .map_err(|error| {
-                            format!("invalid detection regex for '{}': {error}", grammar.name)
-                        })
+                        .map_err(|error| format!("invalid detection regex for '{name}': {error}"))
                 };
-                let first_line = compile_regex(&grammar.first_line_regex)?;
-                let content = compile_regex(&grammar.content_regex)?;
                 Ok(Candidate {
-                    grammar,
-                    language,
-                    first_line,
-                    content,
+                    file_types,
+                    language: (*language).into(),
+                    first_line: compile_regex(*first_line)?,
+                    content: compile_regex(*content)?,
                 })
             })
             .collect::<Result<_, String>>()?;
@@ -127,45 +47,42 @@ impl LanguageDetector {
             .file_name()
             .and_then(|name| name.to_str())
             .or_else(|| path.extension().and_then(|extension| extension.to_str()));
-        if let Some(filename) = filename {
-            let rank = self
-                .candidates
-                .iter()
-                .filter_map(|candidate| candidate.filename_rank(filename))
-                .max();
-            if let Some(rank) = rank {
-                return select_by_content(
-                    self.candidates
-                        .iter()
-                        .filter(|candidate| candidate.filename_rank(filename) == Some(rank)),
-                    source,
-                );
-            }
-        }
-        // Content is read from the supplied file, not the logical Git path.
         let first_line = source
             .strip_prefix('\u{feff}')
             .unwrap_or(source)
             .lines()
             .next()
             .unwrap_or("");
-        select_by_content(
-            self.candidates.iter().filter(|candidate| {
-                candidate
-                    .first_line
-                    .as_ref()
-                    .is_some_and(|regex| regex.is_match(first_line))
-            }),
-            source,
-        )
+        // Filename matches outrank first-line matches; content breaks ties.
+        self.candidates
+            .iter()
+            .filter_map(|candidate| {
+                let filename_rank = filename.and_then(|name| candidate.filename_rank(name));
+                if filename_rank.is_none()
+                    && !candidate
+                        .first_line
+                        .as_ref()
+                        .is_some_and(|regex| regex.is_match(first_line))
+                {
+                    return None;
+                }
+                let content_rank = candidate.content.as_ref().map_or(0, |regex| {
+                    regex.find(source).map_or(-1, |m| m.len() as i128)
+                });
+                Some((
+                    std::cmp::Reverse((filename_rank, content_rank)),
+                    &candidate.language,
+                ))
+            })
+            .min_by_key(|(rank, _)| *rank)
+            .map(|(_, language)| language.clone())
     }
 }
 
 impl Candidate {
     fn filename_rank(&self, filename: &str) -> Option<(usize, bool)> {
         let lowercase = filename.to_ascii_lowercase();
-        self.grammar
-            .file_types
+        self.file_types
             .iter()
             .filter_map(|file_type| {
                 let matches = |name: &str, suffix: &str| {
@@ -182,27 +99,10 @@ impl Candidate {
     }
 }
 
-fn select_by_content<'a>(
-    candidates: impl Iterator<Item = &'a Candidate>,
-    source: &str,
-) -> Option<Language> {
-    // Like the loader, prefer longer regex matches, then no regex, then a
-    // nonmatching regex. Metadata order provides a deterministic final tie.
-    candidates
-        .min_by_key(|candidate| {
-            std::cmp::Reverse(candidate.content.as_ref().map_or(0, |regex| {
-                regex
-                    .find(source)
-                    .map_or(-1, |matched| matched.len() as i128)
-            }))
-        })
-        .map(|candidate| candidate.language.clone())
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{LanguageDetector, UPSTREAM_METADATA, merge_metadata, parse_metadata};
-    use crate::detection_rules::{FALLBACKS, Rule};
+    use super::LanguageDetector;
+    use crate::detection_rules::RULES;
     use crate::language::from_name;
     use std::path::Path;
 
@@ -211,19 +111,12 @@ mod tests {
     }
 
     #[test]
-    fn every_embedded_and_fallback_grammar_has_a_loadable_parser() {
+    fn every_grammar_has_a_loadable_parser() {
         let mut parser = tree_sitter::Parser::new();
-        for (file, json) in UPSTREAM_METADATA {
-            for grammar in parse_metadata(json).unwrap().grammars {
-                parser
-                    .set_language(&from_name(&grammar.name))
-                    .unwrap_or_else(|error| panic!("{file}: {}: {error}", grammar.name));
-            }
-        }
-        for rule in FALLBACKS {
+        for (name, language, _, _, _) in RULES {
             parser
-                .set_language(&from_name(rule.name))
-                .unwrap_or_else(|error| panic!("fallback {}: {error}", rule.name));
+                .set_language(&(*language).into())
+                .unwrap_or_else(|error| panic!("{name}: {error}"));
         }
     }
 
@@ -370,57 +263,8 @@ mod tests {
         );
     }
 
-    fn metadata(grammars: serde_json::Value) -> String {
-        serde_json::json!({ "grammars": grammars, "metadata": { "version": "0.1.0" } }).to_string()
-    }
-
     #[test]
-    fn upstream_rules_are_reused_and_overrides_add_only_extra_extensions() {
-        let upstream = metadata(serde_json::json!([
-            { "name": "python", "scope": "source.python", "file-types": ["upstream"], "first-line-regex": "^upstream-python" }
-        ]));
-        let overrides = &[Rule::new("python").files(&["extra", "upstream"])];
-        let grammars = merge_metadata(&[("python.json", &upstream)], &[], overrides).unwrap();
-        assert_eq!(grammars[0].file_types, ["upstream", "extra"]);
-        let detector = LanguageDetector::from_grammars(grammars).unwrap();
-        for (filename, source) in [
-            ("script.upstream", ""),
-            ("script.extra", ""),
-            ("script", "upstream-python"),
-        ] {
-            assert_eq!(
-                detector.detect(Path::new(filename), source),
-                Some(language("python"))
-            );
-        }
-    }
-
-    #[test]
-    fn fallbacks_apply_only_when_the_upstream_grammar_is_absent() {
-        let upstream = metadata(serde_json::json!([
-            { "name": "python", "scope": "source.python", "file-types": ["new"] }
-        ]));
-        let fallbacks = &[
-            Rule::new("python").files(&["old"]),
-            Rule::new("typescript").files(&["ts"]),
-        ];
-        let detector = LanguageDetector::from_grammars(
-            merge_metadata(&[("upstream.json", &upstream)], fallbacks, &[]).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(
-            detector.detect(Path::new("script.new"), ""),
-            Some(language("python"))
-        );
-        assert_eq!(
-            detector.detect(Path::new("script.ts"), ""),
-            Some(language("typescript"))
-        );
-        assert_eq!(detector.detect(Path::new("script.old"), ""), None);
-    }
-
-    #[test]
-    fn bundled_upstream_metadata_contributes_extensions_missing_from_old_catalog() {
+    fn catalog_includes_upstream_extensions() {
         let detector = LanguageDetector::bundled().unwrap();
         assert_eq!(
             detector.detect(Path::new("schema.rng"), ""),
@@ -437,22 +281,18 @@ mod tests {
     }
 
     #[test]
-    fn overrides_cannot_silently_introduce_an_unbundled_parser() {
-        assert!(
-            merge_metadata(&[], &[], &[Rule::new("unbundled").files(&["unknown"])])
-                .err()
-                .unwrap()
-                .contains("no bundled grammar")
-        );
-    }
-
-    #[test]
     fn longer_filename_suffixes_take_priority() {
-        let json = metadata(serde_json::json!([
-            { "name": "python", "scope": "source.python", "file-types": ["py"] },
-            { "name": "javascript", "scope": "source.js", "file-types": ["special.py"] }
-        ]));
-        let detector = LanguageDetector::from_json(&json).unwrap();
+        let detector = LanguageDetector::from_rules(&[
+            ("python", tree_sitter_python::LANGUAGE, &["py"], None, None),
+            (
+                "javascript",
+                tree_sitter_javascript::LANGUAGE,
+                &["special.py"],
+                None,
+                None,
+            ),
+        ])
+        .unwrap();
         assert_eq!(
             detector.detect(Path::new("special.py"), ""),
             Some(language("javascript"))
@@ -469,11 +309,23 @@ mod tests {
 
     #[test]
     fn content_match_length_and_catalog_order_break_ties() {
-        let json = metadata(serde_json::json!([
-            { "name": "python", "scope": "source.python", "file-types": ["src"], "content-regex": "hello" },
-            { "name": "javascript", "scope": "source.js", "file-types": ["src"], "content-regex": "hello world" }
-        ]));
-        let detector = LanguageDetector::from_json(&json).unwrap();
+        let detector = LanguageDetector::from_rules(&[
+            (
+                "python",
+                tree_sitter_python::LANGUAGE,
+                &["src"],
+                None,
+                Some("hello"),
+            ),
+            (
+                "javascript",
+                tree_sitter_javascript::LANGUAGE,
+                &["src"],
+                None,
+                Some("hello world"),
+            ),
+        ])
+        .unwrap();
         assert_eq!(
             detector.detect(Path::new("code.src"), "hello world"),
             Some(language("javascript"))
@@ -490,14 +342,17 @@ mod tests {
 
     #[test]
     fn rejects_invalid_regexes() {
-        let json = metadata(serde_json::json!([
-            { "name": "python", "scope": "source.python", "first-line-regex": "[" }
-        ]));
         assert!(
-            LanguageDetector::from_json(&json)
-                .err()
-                .unwrap()
-                .contains("invalid detection regex")
+            LanguageDetector::from_rules(&[(
+                "python",
+                tree_sitter_python::LANGUAGE,
+                &[],
+                Some("["),
+                None
+            )])
+            .err()
+            .unwrap()
+            .contains("invalid detection regex")
         );
     }
 }

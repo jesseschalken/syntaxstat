@@ -6,11 +6,6 @@ use std::path::{Path, PathBuf};
 use crate::compare_sources;
 use crate::detection::LanguageDetector;
 
-enum Change {
-    Counted(i128),
-    Skipped(&'static str),
-}
-
 fn files(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
     let mut files = BTreeSet::new();
     let mut pending = vec![PathBuf::new()];
@@ -29,26 +24,28 @@ fn files(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
                 .map_err(|error| format!("cannot inspect '{}': {error}", path.display()))?;
             if kind.is_dir() {
                 pending.push(relative);
-            } else if kind.is_file() {
-                files.insert(relative);
-            } else if kind.is_symlink() {
+                continue;
+            }
+            if kind.is_symlink() {
                 // Git's --symlinks mode can link individual files to the worktree.
                 // Do not follow directory symlinks, which could create cycles.
                 let target = fs::metadata(&path).map_err(|error| {
                     format!("cannot inspect symlink '{}': {error}", path.display())
                 })?;
-                if target.is_file() {
-                    files.insert(relative);
-                } else if !target.is_dir() {
+                if target.is_dir() {
+                    continue;
+                }
+                if !target.is_file() {
                     return Err(format!("unsupported symlink target: '{}'", path.display()));
                 }
-            } else {
+            } else if !kind.is_file() {
                 // Avoid opening devices or FIFOs as if they were source files.
                 return Err(format!(
                     "unsupported filesystem entry: '{}'",
                     path.display()
                 ));
             }
+            files.insert(relative);
         }
     }
     Ok(files)
@@ -95,16 +92,14 @@ pub fn compare(before: &Path, after: &Path) -> Result<String, String> {
             .any(|bytes| bytes.contains(&0));
         let change = match (before_text, after_text) {
             (Ok(before_text), Ok(after_text)) if !contains_nul => {
-                match compare_sources(&detector, relative, relative, before_text, after_text)? {
-                    Some(delta) => Change::Counted(delta),
-                    None => Change::Skipped("unsupported language"),
-                }
+                compare_sources(&detector, relative, relative, before_text, after_text)?
+                    .ok_or("unsupported language")
             }
-            _ => Change::Skipped("binary or non-UTF-8"),
+            _ => Err("binary or non-UTF-8"),
         };
         match &change {
-            Change::Counted(delta) => total += delta,
-            Change::Skipped(_) => skipped += 1,
+            Ok(delta) => total += delta,
+            Err(_) => skipped += 1,
         }
         rows.push((display_path(relative), change));
     }
@@ -117,8 +112,8 @@ pub fn compare(before: &Path, after: &Path) -> Result<String, String> {
     let mut output = String::new();
     for (name, change) in &rows {
         let value = match change {
-            Change::Counted(delta) => format!("{delta:+}"),
-            Change::Skipped(reason) => format!("skipped ({reason})"),
+            Ok(delta) => format!("{delta:+}"),
+            Err(reason) => format!("skipped ({reason})"),
         };
         writeln!(output, " {name:width$} | {value}").unwrap();
     }

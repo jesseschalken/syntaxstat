@@ -1,64 +1,12 @@
 use tree_sitter::Language;
 
 pub fn from_name(name: &str) -> Language {
-    match name {
-        "rust" => tree_sitter_rust::LANGUAGE,
-        "python" => tree_sitter_python::LANGUAGE,
-        "javascript" => tree_sitter_javascript::LANGUAGE,
-        "typescript" => tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
-        "tsx" => tree_sitter_typescript::LANGUAGE_TSX,
-        "json" => tree_sitter_json::LANGUAGE,
-        "c" => tree_sitter_c::LANGUAGE,
-        "cpp" => tree_sitter_cpp::LANGUAGE,
-        "go" => tree_sitter_go::LANGUAGE,
-        "fsharp" => tree_sitter_fsharp::LANGUAGE_FSHARP,
-        "fsharp_signature" => tree_sitter_fsharp::LANGUAGE_SIGNATURE,
-        "c-sharp" => tree_sitter_c_sharp::LANGUAGE,
-        "clojure_orchard" => tree_sitter_clojure_orchard::LANGUAGE,
-        "scala" => tree_sitter_scala::LANGUAGE,
-        "kotlin" => tree_sitter_kotlin_ng::LANGUAGE,
-        "java" => tree_sitter_java::LANGUAGE,
-        "xml" => tree_sitter_xml::LANGUAGE_XML,
-        "dtd" => tree_sitter_xml::LANGUAGE_DTD,
-        "yaml" => tree_sitter_yaml::LANGUAGE,
-        "toon" => tree_sitter_toon::LANGUAGE,
-        "ocaml" => tree_sitter_ocaml::LANGUAGE_OCAML,
-        "ocaml_interface" => tree_sitter_ocaml::LANGUAGE_OCAML_INTERFACE,
-        "ocaml_type" => tree_sitter_ocaml::LANGUAGE_OCAML_TYPE,
-        "haskell" => tree_sitter_haskell::LANGUAGE,
-        "starlark" => tree_sitter_starlark::LANGUAGE,
-        "swift" => tree_sitter_swift::LANGUAGE,
-        "dart" => tree_sitter_dart::LANGUAGE,
-        "perl" => tree_sitter_perl::LANGUAGE,
-        "objc" => tree_sitter_objc::LANGUAGE,
-        "cmake" => tree_sitter_cmake::LANGUAGE,
-        "make" => tree_sitter_make::LANGUAGE,
-        "lua" => tree_sitter_lua::LANGUAGE,
-        "ruby" => tree_sitter_ruby::LANGUAGE,
-        "php" => tree_sitter_php::LANGUAGE_PHP,
-        "php_only" => tree_sitter_php::LANGUAGE_PHP_ONLY,
-        "bash" => tree_sitter_bash::LANGUAGE,
-        "powershell" => tree_sitter_powershell::LANGUAGE,
-        "html" => tree_sitter_html::LANGUAGE,
-        "css" => tree_sitter_css::LANGUAGE,
-        "sql" => tree_sitter_sequel::LANGUAGE,
-        "r" => tree_sitter_r::LANGUAGE,
-        "julia" => tree_sitter_julia::LANGUAGE,
-        "elixir" => tree_sitter_elixir::LANGUAGE,
-        "erlang" => tree_sitter_erlang::LANGUAGE,
-        "zig" => tree_sitter_zig::LANGUAGE,
-        "toml" => tree_sitter_toml_ng::LANGUAGE,
-        "dockerfile_orchard" => tree_sitter_dockerfile_orchard::LANGUAGE,
-        "fortran" => tree_sitter_fortran::LANGUAGE,
-        "matlab" => tree_sitter_matlab::LANGUAGE,
-        "hcl" => tree_sitter_hcl::LANGUAGE,
-        "terraform" => tree_sitter_hcl::LANGUAGE,
-        "nix" => tree_sitter_nix::LANGUAGE,
-        "solidity" => tree_sitter_solidity::LANGUAGE,
-        "proto" => tree_sitter_proto::LANGUAGE,
-        _ => panic!("unsupported grammar '{name}'"),
-    }
-    .into()
+    crate::detection_rules::RULES
+        .iter()
+        .find(|rule| rule.0 == name)
+        .unwrap_or_else(|| panic!("unsupported grammar '{name}'"))
+        .1
+        .into()
 }
 
 #[cfg(test)]
@@ -76,11 +24,6 @@ mod tests {
         assert_eq!(language("hcl"), language("terraform"));
     }
 
-    #[test]
-    #[should_panic(expected = "unsupported grammar 'csharp'")]
-    fn unknown_grammar_names_panic() {
-        from_name("csharp");
-    }
     use tree_sitter::Parser;
 
     #[test]

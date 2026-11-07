@@ -1,96 +1,67 @@
-use crate::metadata::Grammar;
+use tree_sitter_language::LanguageFn;
 
-#[derive(Clone, Copy)]
-pub struct Rule {
-    pub name: &'static str,
-    pub file_types: &'static [&'static str],
-    pub first_line_regex: Option<&'static str>,
-    pub content_regex: Option<&'static str>,
-}
+// Name, parser, filenames, first-line regex, content regex.
+pub type Rule = (
+    &'static str,
+    LanguageFn,
+    &'static [&'static str],
+    Option<&'static str>,
+    Option<&'static str>,
+);
 
-impl Rule {
-    pub const fn new(name: &'static str) -> Self {
-        Self {
-            name,
-            file_types: &[],
-            first_line_regex: None,
-            content_regex: None,
-        }
-    }
-    pub const fn files(mut self, types: &'static [&'static str]) -> Self {
-        self.file_types = types;
-        self
-    }
-    pub const fn first_line(mut self, regex: &'static str) -> Self {
-        self.first_line_regex = Some(regex);
-        self
-    }
-    pub const fn content(mut self, regex: &'static str) -> Self {
-        self.content_regex = Some(regex);
-        self
-    }
-    pub fn to_grammar(self) -> Grammar {
-        Grammar {
-            name: self.name.into(),
-            file_types: self
-                .file_types
-                .iter()
-                .map(|value| (*value).into())
-                .collect(),
-            first_line_regex: self.first_line_regex.map(str::to_owned),
-            content_regex: self.content_regex.map(str::to_owned),
-        }
-    }
-}
-
-pub const FALLBACKS: &[Rule] = &[
-    Rule::new("fsharp").files(&["fs", "fsx"]),
-    Rule::new("fsharp_signature").files(&["fsi"]),
-    Rule::new("starlark").files(&["bzl", "star", "bazel", "BUILD", "WORKSPACE"]),
-    Rule::new("typescript").files(&["ts", "mts", "cts"]),
-    Rule::new("tsx").files(&["tsx"]),
-    Rule::new("swift").files(&["swift"]),
-    Rule::new("perl").files(&["pl", "pm", "t", "psgi"]),
-    Rule::new("objc").files(&["m", "h", "objc"]),
-    Rule::new("sql").files(&["sql"]),
-    Rule::new("elixir").files(&["ex", "exs"]),
-    Rule::new("erlang").files(&["erl", "hrl", "escript"]),
-    Rule::new("fortran").files(&["f", "for", "ftn", "f77", "f90", "f95", "f03", "f08", "f18"]),
-    Rule::new("nix").files(&["nix"]),
-    Rule::new("proto").files(&["proto"]),
-];
-
-pub const OVERRIDES: &[Rule] = &[
-    Rule::new("python").files(&["pyi", "pyw"]).first_line(r"^#!.*\b(?:python|pypy)(?:[0-9]+(?:\.[0-9]+)*)?\b"),
-    Rule::new("javascript").first_line(r"^#!.*\b(?:node|nodejs)\b"),
-    Rule::new("cpp").files(&["c++", "hh", "h++", "C", "H"]).content(r"\b(?:namespace|template|class)\b|\bstd::"),
-    Rule::new("fsharp").first_line(r"^#!.*\b(?:dotnet\s+fsi|fsi)\b"),
-    Rule::new("c-sharp").files(&["csx"]),
-    Rule::new("clojure_orchard").files(&["cljs", "cljc", "edn", "bb"]).first_line(r"^#!.*\b(?:clojure|bb)\b"),
-    Rule::new("scala").files(&["sc"]).first_line(r"^#!.*\b(?:scala|amm)\b"),
-    Rule::new("kotlin").first_line(r"^#!.*\b(?:kotlin|kscript)\b"),
-    Rule::new("java").first_line(r"^#!.*\bjava\b"),
-    Rule::new("xml").files(&["xaml", "axaml", "csproj", "fsproj", "vbproj", "props", "targets", "resx"]).first_line(r"^\s*<\?xml\b"),
-    Rule::new("yaml").first_line(r"^%YAML(?:\s|$)"),
-    Rule::new("ocaml").first_line(r"^#!.*\bocaml\b"),
-    Rule::new("haskell").first_line(r"^#!.*\b(?:runhaskell|runghc)\b"),
-    Rule::new("starlark").first_line(r"^#!.*\bstarlark\b"),
-    Rule::new("swift").first_line(r"^#!.*\bswift\b"),
-    Rule::new("dart").first_line(r"^#!.*\bdart\b"),
-    Rule::new("perl").first_line(r"^#!.*\bperl(?:[0-9]+(?:\.[0-9]+)*)?\b"),
-    Rule::new("objc").content(r"@(?:interface|implementation|protocol|class|property|end|autoreleasepool|selector|synthesize|dynamic|try|catch|finally|throw|synchronized)\b|(?m)^\s*#\s*import\b|\z"),
-    Rule::new("cmake").files(&["cmake.in"]),
-    Rule::new("make").files(&["Makefile.am", "Makefile.in"]),
-    Rule::new("lua").first_line(r"^#!.*\b(?:lua(?:[0-9]+(?:\.[0-9]+)*)?|luajit)\b"),
-    Rule::new("ruby").files(&["rake", "gemspec", "Gemfile", "Rakefile", "Guardfile", "Vagrantfile", "Brewfile"]).first_line(r"^#!.*\b(?:ruby(?:[0-9]+(?:\.[0-9]+)*)?|jruby)\b"),
-    Rule::new("php").files(&["php3", "php4", "php5", "php7", "php8", "phtml"]).first_line(r"^#!.*\bphp(?:[0-9]+(?:\.[0-9]+)*)?\b|^\s*<\?php\b"),
-    Rule::new("bash").files(&[".profile", ".bash_login", ".bash_logout"]),
-    Rule::new("powershell").files(&["psd1"]).first_line(r"^#!.*\b(?:pwsh|powershell)\b"),
-    Rule::new("html").files(&["htm", "xhtml"]),
-    Rule::new("r").first_line(r"^#!.*\bRscript\b"),
-    Rule::new("julia").first_line(r"^#!.*\bjulia\b"),
-    Rule::new("elixir").first_line(r"^#!.*\belixir\b"),
-    Rule::new("erlang").first_line(r"^#!.*\bescript\b"),
-    Rule::new("matlab").first_line(r"^#!.*\boctave(?:-cli)?\b").content(r"(?m)^\s*(?:%|function\b|classdef\b|(?:clear|clc|close)\b|[A-Za-z_]\w*\s*(?:=|\())|\b(?:end|endfunction)\s*$|\.[*^/]"),
-    Rule::new("nix").first_line(r"^#!.*\bnix-shell\b"),
+// Detection rules in priority order, derived from the locked grammars.
+#[rustfmt::skip]
+pub const RULES: &[Rule] = &[
+    ("bash", tree_sitter_bash::LANGUAGE, &["sh", "bash", ".bashrc", ".bash_profile", "ebuild", "eclass", ".profile", ".bash_login", ".bash_logout"], Some(r#"^#!.*\b(sh|bash|dash)\b.*$"#), None),
+    ("c-sharp", tree_sitter_c_sharp::LANGUAGE, &["cs", "csx"], None, None),
+    ("c", tree_sitter_c::LANGUAGE, &["c", "h"], None, None),
+    ("clojure_orchard", tree_sitter_clojure_orchard::LANGUAGE, &["clj", "cljs", "cljc", "edn", "bb"], Some(r#"^#!.*\b(?:clojure|bb)\b"#), None),
+    ("cmake", tree_sitter_cmake::LANGUAGE, &["cmake", "CMakeLists.txt", "cmake.in"], None, None),
+    ("cpp", tree_sitter_cpp::LANGUAGE, &["cc", "cpp", "cxx", "hpp", "hxx", "h", "c++", "hh", "h++", "C", "H"], None, Some(r#"\b(?:namespace|template|class)\b|\bstd::"#)),
+    ("css", tree_sitter_css::LANGUAGE, &["css"], None, None),
+    ("dart", tree_sitter_dart::LANGUAGE, &["dart"], Some(r#"^#!.*\bdart\b"#), None),
+    ("dockerfile_orchard", tree_sitter_dockerfile_orchard::LANGUAGE, &["Dockerfile", "dockerfile", "docker", "Containerfile", "container"], None, None),
+    ("go", tree_sitter_go::LANGUAGE, &["go"], None, None),
+    ("haskell", tree_sitter_haskell::LANGUAGE, &["hs", "hs-boot"], Some(r#"^#!.*\b(?:runhaskell|runghc)\b"#), None),
+    ("hcl", tree_sitter_hcl::LANGUAGE, &["hcl"], None, None),
+    ("terraform", tree_sitter_hcl::LANGUAGE, &["tf", "tfvars"], None, None),
+    ("html", tree_sitter_html::LANGUAGE, &["html", "htm", "xhtml"], None, None),
+    ("java", tree_sitter_java::LANGUAGE, &["java"], Some(r#"^#!.*\bjava\b"#), None),
+    ("javascript", tree_sitter_javascript::LANGUAGE, &["js", "mjs", "cjs", "jsx"], Some(r#"^#!.*\b(?:node|nodejs)\b"#), None),
+    ("json", tree_sitter_json::LANGUAGE, &["json"], None, None),
+    ("julia", tree_sitter_julia::LANGUAGE, &["jl"], Some(r#"^#!.*\bjulia\b"#), None),
+    ("kotlin", tree_sitter_kotlin_ng::LANGUAGE, &["kt", "kts"], Some(r#"^#!.*\b(?:kotlin|kscript)\b"#), None),
+    ("lua", tree_sitter_lua::LANGUAGE, &["lua"], Some(r#"^#!.*\b(?:lua(?:[0-9]+(?:\.[0-9]+)*)?|luajit)\b"#), None),
+    ("make", tree_sitter_make::LANGUAGE, &["makefile", "Makefile", "MAKEFILE", "GNUmakefile", "mk", "mak", "dsp", "Makefile.am", "Makefile.in"], None, None),
+    ("matlab", tree_sitter_matlab::LANGUAGE, &["m"], Some(r#"^#!.*\boctave(?:-cli)?\b"#), Some(r#"(?m)^\s*(?:%|function\b|classdef\b|(?:clear|clc|close)\b|[A-Za-z_]\w*\s*(?:=|\())|\b(?:end|endfunction)\s*$|\.[*^/]"#)),
+    ("ocaml", tree_sitter_ocaml::LANGUAGE_OCAML, &["ml"], Some(r#"^#!.*\bocaml\b"#), None),
+    ("ocaml_interface", tree_sitter_ocaml::LANGUAGE_OCAML_INTERFACE, &["mli"], None, None),
+    ("php", tree_sitter_php::LANGUAGE_PHP, &["php", "php3", "php4", "php5", "php7", "php8", "phtml"], Some(r#"^#!.*\bphp(?:[0-9]+(?:\.[0-9]+)*)?\b|^\s*<\?php\b"#), None),
+    ("powershell", tree_sitter_powershell::LANGUAGE, &["ps1", "psm1", "psd1"], Some(r#"^#!.*\b(?:pwsh|powershell)\b"#), None),
+    ("python", tree_sitter_python::LANGUAGE, &["py", "pyi", "pyw"], Some(r#"^#!.*\b(?:python|pypy)(?:[0-9]+(?:\.[0-9]+)*)?\b"#), None),
+    ("r", tree_sitter_r::LANGUAGE, &["R", "r"], Some(r#"^#!.*\bRscript\b"#), None),
+    ("ruby", tree_sitter_ruby::LANGUAGE, &["rb", "rake", "gemspec", "Gemfile", "Rakefile", "Guardfile", "Vagrantfile", "Brewfile"], Some(r#"^#!.*\b(?:ruby(?:[0-9]+(?:\.[0-9]+)*)?|jruby)\b"#), None),
+    ("rust", tree_sitter_rust::LANGUAGE, &["rs"], None, None),
+    ("scala", tree_sitter_scala::LANGUAGE, &["scala", "sbt", "sc"], Some(r#"^#!.*\b(?:scala|amm)\b"#), None),
+    ("solidity", tree_sitter_solidity::LANGUAGE, &["sol"], None, None),
+    ("toml", tree_sitter_toml_ng::LANGUAGE, &["toml"], None, None),
+    ("toon", tree_sitter_toon::LANGUAGE, &["toon"], None, None),
+    ("xml", tree_sitter_xml::LANGUAGE_XML, &["xml", "svg", "xsd", "xslt", "xsl", "rng", "xaml", "axaml", "csproj", "fsproj", "vbproj", "props", "targets", "resx"], Some(r#"^\s*<\?xml\b"#), None),
+    ("dtd", tree_sitter_xml::LANGUAGE_DTD, &["dtd"], None, None),
+    ("yaml", tree_sitter_yaml::LANGUAGE, &["yml", "yaml"], Some(r#"^%YAML(?:\s|$)"#), None),
+    ("zig", tree_sitter_zig::LANGUAGE, &["zig"], None, None),
+    ("fsharp", tree_sitter_fsharp::LANGUAGE_FSHARP, &["fs", "fsx"], Some(r#"^#!.*\b(?:dotnet\s+fsi|fsi)\b"#), None),
+    ("fsharp_signature", tree_sitter_fsharp::LANGUAGE_SIGNATURE, &["fsi"], None, None),
+    ("starlark", tree_sitter_starlark::LANGUAGE, &["bzl", "star", "bazel", "BUILD", "WORKSPACE"], Some(r#"^#!.*\bstarlark\b"#), None),
+    ("typescript", tree_sitter_typescript::LANGUAGE_TYPESCRIPT, &["ts", "mts", "cts"], None, None),
+    ("tsx", tree_sitter_typescript::LANGUAGE_TSX, &["tsx"], None, None),
+    ("swift", tree_sitter_swift::LANGUAGE, &["swift"], Some(r#"^#!.*\bswift\b"#), None),
+    ("perl", tree_sitter_perl::LANGUAGE, &["pl", "pm", "t", "psgi"], Some(r#"^#!.*\bperl(?:[0-9]+(?:\.[0-9]+)*)?\b"#), None),
+    ("objc", tree_sitter_objc::LANGUAGE, &["m", "h", "objc"], None, Some(r#"@(?:interface|implementation|protocol|class|property|end|autoreleasepool|selector|synthesize|dynamic|try|catch|finally|throw|synchronized)\b|(?m)^\s*#\s*import\b|\z"#)),
+    ("sql", tree_sitter_sequel::LANGUAGE, &["sql"], None, None),
+    ("elixir", tree_sitter_elixir::LANGUAGE, &["ex", "exs"], Some(r#"^#!.*\belixir\b"#), None),
+    ("erlang", tree_sitter_erlang::LANGUAGE, &["erl", "hrl", "escript"], Some(r#"^#!.*\bescript\b"#), None),
+    ("fortran", tree_sitter_fortran::LANGUAGE, &["f", "for", "ftn", "f77", "f90", "f95", "f03", "f08", "f18"], None, None),
+    ("nix", tree_sitter_nix::LANGUAGE, &["nix"], Some(r#"^#!.*\bnix-shell\b"#), None),
+    ("proto", tree_sitter_proto::LANGUAGE, &["proto"], None, None),
 ];

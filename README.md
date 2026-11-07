@@ -135,7 +135,7 @@ for each side.
 
 Extensionless scripts can be identified by an interpreter shebang on their
 first line. Custom naming conventions and detection hints can be added to
-the `OVERRIDES` constant in `src/detection_rules.rs`; rebuild after editing it.
+the catalog in `src/detection_rules.rs`; rebuild after editing it.
 
 ## Compare files directly
 
@@ -207,8 +207,8 @@ deletion and an addition; no rename detection is performed.
 Changed unsupported files, files containing NUL bytes, and files that are not
 UTF-8 are listed as skipped. The total is the sum of the reported signed node
 deltas and excludes skipped files. The file count includes every listed path.
-Limit Git's pathspec to the languages you want to count, or update detection
-metadata for additional filename conventions.
+Limit Git's pathspec to the languages you want to count, or update the detection
+rules for additional filename conventions.
 
 Traversal includes nested and hidden directories without applying ignore rules.
 File symlinks are followed, including the worktree links created by Git's
@@ -276,7 +276,7 @@ error, with no partial report. Successful directory comparisons exit with 0.
 Extensions are case insensitive except `.C` and `.H`, which select C++.
 Files without a supported filename or matching first-line rule print
 `~unsupported file type~` in single-file mode or appear as skipped in directory
-reports. Both cases exit successfully. Extend the detection metadata to add
+reports. Both cases exit successfully. Extend the detection rules to add
 filename conventions for a bundled grammar.
 
 F# signatures and OCaml interfaces select their dedicated grammar automatically.
@@ -295,31 +295,12 @@ text in string values is counted as data.
 
 ## Language detection
 
-During compilation, `build.rs` extracts `tree-sitter.json` from the grammar
-packages selected by `Cargo.lock`. The generated metadata contains only `grammars` with `name`,
-`file-types`, `first-line-regex`, and `content-regex` fields. Optional fields are
-omitted when absent. Detection rules retain their upstream values and order;
-package metadata, scopes, query paths, and binding settings are discarded.
-
-The metadata comes from three places:
-
-- The grammar dependencies' `tree-sitter.json` files: extracted and reduced
-  into Cargo's `OUT_DIR`, then embedded in the binary. No snapshots are saved
-  in the source tree.
-- `FALLBACKS` in `src/detection_rules.rs`: rules for packages that omit `tree-sitter.json`,
-  including F#, Starlark, TypeScript, Swift, Perl, Objective-C, SQL, Elixir,
-  Erlang, Fortran, Nix, and Protocol Buffers. A fallback is used only when its
-  grammar has no upstream entry.
-- `OVERRIDES` in `src/detection_rules.rs`: extra filename aliases and detection hints.
-  Rules are typed Rust constants. File types are added to
-  upstream lists; regex overrides replace the corresponding upstream rule.
-
-Upstream parser entries include PHP-only and OCaml type expressions, which have
-no filename rules in their metadata. Parser functions remain linked into the binary;
-no `Loader` is constructed, and no grammars are discovered, compiled, or loaded
-from disk at runtime. `build.rs` uses `cargo metadata --locked --offline` to
-locate the direct grammar dependencies already downloaded by Cargo, including
-aliased packages and local paths. It reads their metadata without network access.
+The catalog in `src/detection_rules.rs` associates each bundled parser with
+its filenames, first-line regex, and content regex. It incorporates the rules
+from the locked grammars and the project's additional aliases and hints.
+The rules are compiled into the binary; no metadata or grammars are loaded from
+disk at runtime. When updating grammar dependencies, update the catalog
+manually if their detection rules have changed.
 
 Selection uses this order:
 
@@ -334,7 +315,7 @@ Selection uses this order:
 For example, an extensionless script beginning with `#!/usr/bin/env python3`
 selects Python. A `.h` header defaults to C, with C++ selected when content
 matches `namespace`, `template`, `class`, or `std::`. These are heuristics,
-customizable through `OVERRIDES` in `src/detection_rules.rs`. Arbitrary source text without a
+customizable in `src/detection_rules.rs`. Arbitrary source text without a
 matching filename or first line is not classified.
 
 Shared `.h` headers also select Objective-C for `@interface`, `@protocol`,
@@ -394,21 +375,14 @@ cargo test --all-targets --locked
 ```
 
 Tests cover exact counts and signed deltas, language grammars, error cases,
-metadata filename/first-line/content selection, recursive directory reports,
+filename/first-line/content selection, recursive directory reports,
 and real Git driver and `git difftool --dir-diff` invocations. Git must be
 installed to run the integration tests.
 
-Metadata extraction runs automatically during builds. Changing `Cargo.toml`,
-`Cargo.lock`, or a dependency's metadata triggers regeneration. No manual
-refresh command is needed. For an offline build, run `cargo fetch --locked`
-while online first if dependencies are not cached.
+For an offline build, run `cargo fetch --locked` while online first if
+dependencies are not cached.
 
-Grammar dependencies may use Cargo aliases (Perl uses `ts-parser-perl` under
-the `tree-sitter-perl` alias) or local paths; extraction includes both.
-
-Edit `OVERRIDES` in `src/detection_rules.rs` for project-specific aliases or
-detection hints; keep `FALLBACKS` only for missing upstream entries. Use
-`Rule::new(name).files(&[...]).first_line(regex).content(regex)` to define rules,
-omitting methods for fields that need no change. Rebuild to embed changes.
-A new grammar name must also map to a bundled parser in `src/language.rs`;
-metadata alone does not add a parser or trigger downloads.
+Edit the catalog in `src/detection_rules.rs` to customize filenames or
+detection hints. Each entry names a parser, its filename rules, and optional
+first-line and content regexes. Add the corresponding Cargo dependency when
+adding a parser, and rebuild to embed changes.

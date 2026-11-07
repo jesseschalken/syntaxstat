@@ -1,8 +1,8 @@
 mod detection;
 mod detection_rules;
 mod directory;
+#[cfg(test)]
 mod language;
-mod metadata;
 
 use std::env;
 use std::ffi::OsString;
@@ -147,11 +147,11 @@ fn compare_sources(
 ) -> Result<Option<i128>, String> {
     let before_language = detector.detect(before_name, before_source.unwrap_or_default());
     let after_language = detector.detect(after_name, after_source.unwrap_or_default());
-    let Some(before_language) = before_language.or_else(|| after_language.clone()) else {
+    let Some(before_language) = before_language.as_ref().or(after_language.as_ref()) else {
         return Ok(None);
     };
-    let after_language = after_language.as_ref().unwrap_or(&before_language);
-    let before = count_nodes(before_source, &before_language)
+    let after_language = after_language.as_ref().unwrap_or(before_language);
+    let before = count_nodes(before_source, before_language)
         .map_err(|error| format!("'{}': {error}", before_name.display()))?;
     let after = count_nodes(after_source, after_language)
         .map_err(|error| format!("'{}': {error}", after_name.display()))?;
