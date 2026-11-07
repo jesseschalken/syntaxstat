@@ -32,12 +32,11 @@ impl Rule {
     pub fn to_grammar(self) -> Grammar {
         Grammar {
             name: self.name.into(),
-            file_types: Some(
-                self.file_types
-                    .iter()
-                    .map(|value| (*value).into())
-                    .collect(),
-            ),
+            file_types: self
+                .file_types
+                .iter()
+                .map(|value| (*value).into())
+                .collect(),
             first_line_regex: self.first_line_regex.map(str::to_owned),
             content_regex: self.content_regex.map(str::to_owned),
         }

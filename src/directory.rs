@@ -65,10 +65,8 @@ fn read_file(root: &Path, relative: &Path, present: bool) -> Result<Option<Vec<u
 
 fn display_path(path: &Path) -> String {
     let name = path
-        .components()
-        .map(|component| component.as_os_str().to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("/");
+        .to_string_lossy()
+        .replace(std::path::MAIN_SEPARATOR, "/");
     if name.chars().any(char::is_control) {
         format!("{name:?}")
     } else {
@@ -110,7 +108,7 @@ pub fn compare(before: &Path, after: &Path) -> Result<String, String> {
         }
         rows.push((display_path(relative), change));
     }
-    rows.sort_by(|(left, _), (right, _)| left.cmp(right));
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
     let width = rows
         .iter()
         .map(|(name, _)| name.chars().count())

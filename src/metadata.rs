@@ -10,8 +10,8 @@ pub struct LanguageMetadata {
 #[serde(rename_all = "kebab-case")]
 pub struct Grammar {
     pub name: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub file_types: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub file_types: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub first_line_regex: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]

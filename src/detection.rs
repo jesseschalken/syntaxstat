@@ -53,10 +53,13 @@ fn merge_metadata(
             .find(|grammar| grammar.name == name)
             .ok_or_else(|| format!("metadata override has no bundled grammar: '{name}'"))?;
         if !config.file_types.is_empty() {
-            let types = grammar.file_types.get_or_insert_default();
             for file_type in config.file_types {
-                if !types.iter().any(|existing| existing == file_type) {
-                    types.push((*file_type).into());
+                if !grammar
+                    .file_types
+                    .iter()
+                    .any(|existing| existing == file_type)
+                {
+                    grammar.file_types.push((*file_type).into());
                 }
             }
         }
@@ -163,7 +166,6 @@ impl Candidate {
         let lowercase = filename.to_ascii_lowercase();
         self.grammar
             .file_types
-            .as_ref()?
             .iter()
             .filter_map(|file_type| {
                 let matches = |name: &str, suffix: &str| {
@@ -379,10 +381,7 @@ mod tests {
         ]));
         let overrides = &[Rule::new("python").files(&["extra", "upstream"])];
         let grammars = merge_metadata(&[("python.json", &upstream)], &[], overrides).unwrap();
-        assert_eq!(
-            grammars[0].file_types.as_deref().unwrap(),
-            ["upstream", "extra"]
-        );
+        assert_eq!(grammars[0].file_types, ["upstream", "extra"]);
         let detector = LanguageDetector::from_grammars(grammars).unwrap();
         for (filename, source) in [
             ("script.upstream", ""),

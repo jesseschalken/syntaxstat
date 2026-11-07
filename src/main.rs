@@ -160,11 +160,10 @@ fn compare_sources(
 
 fn compare(comparison: Comparison) -> Result<String, String> {
     let before_directory = comparison.before.is_dir();
-    let after_directory = comparison.after.is_dir();
-    if before_directory || after_directory {
-        if !before_directory || !after_directory {
-            return Err("both paths must be directories for a directory comparison".into());
-        }
+    if before_directory != comparison.after.is_dir() {
+        return Err("both paths must be directories for a directory comparison".into());
+    }
+    if before_directory {
         return directory::compare(&comparison.before, &comparison.after);
     }
     let before_source = read_source(&comparison.before)?;
