@@ -2,13 +2,14 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use regex::Regex;
-use tree_sitter_loader::{Grammar, LanguageConfigurationJSON, TreeSitterJSON};
+use tree_sitter_loader::LanguageConfigurationJSON;
 
 use crate::language::SourceLanguage;
+use crate::metadata::{Grammar, LanguageMetadata};
 
 include!(concat!(env!("OUT_DIR"), "/upstream_metadata.rs"));
 
-fn parse_metadata(json: &str) -> Result<TreeSitterJSON, String> {
+fn parse_metadata(json: &str) -> Result<LanguageMetadata, String> {
     serde_json::from_str(json)
         .map_err(|error| format!("invalid bundled language metadata: {error}"))
 }

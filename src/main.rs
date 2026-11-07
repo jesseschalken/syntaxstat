@@ -1,6 +1,7 @@
 mod detection;
 mod directory;
 mod language;
+mod metadata;
 
 use std::env;
 use std::ffi::OsString;

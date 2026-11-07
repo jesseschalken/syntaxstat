@@ -7,7 +7,9 @@ use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 
 use serde_json::{Value, json};
-use tree_sitter_loader::TreeSitterJSON;
+#[path = "../src/metadata.rs"]
+mod metadata;
+use metadata::LanguageMetadata;
 
 fn run() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = env::args().skip(1).collect();
@@ -75,8 +77,8 @@ fn run() -> Result<(), Box<dyn Error>> {
             .join("tree-sitter.json");
         let vendored = if source.is_file() {
             let bytes = fs::read(&source)?;
-            // Validate the upstream file, but retain its original bytes.
-            serde_json::from_slice::<TreeSitterJSON>(&bytes)?;
+            let metadata: LanguageMetadata = serde_json::from_slice(&bytes)?;
+            let bytes = format!("{}\n", serde_json::to_string_pretty(&metadata)?).into_bytes();
             let filename = format!("{name}.json");
             files.insert(filename.clone(), bytes);
             Some(format!("upstream/{filename}"))

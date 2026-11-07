@@ -297,14 +297,15 @@ text in string values is counted as data.
 
 ## Language detection
 
-The binary embeds upstream `tree-sitter.json` files copied unchanged from the
-grammar packages selected by `Cargo.lock`. It deserializes those files using
-`tree-sitter-loader`'s `TreeSitterJSON` and `Grammar` types, retaining upstream
-`file-types`, `first-line-regex`, and `content-regex` rules.
+The binary embeds reduced `tree-sitter.json` snapshots from the grammar packages
+selected by `Cargo.lock`. Each snapshot contains only `grammars` with `name`,
+`file-types`, `first-line-regex`, and `content-regex` fields. Optional fields are
+omitted when absent. Detection rules retain their upstream values and order;
+package metadata, scopes, query paths, and binding settings are discarded.
 
 The metadata lives in three places:
 
-- `metadata/upstream/`: unmodified metadata from the bundled grammar packages.
+- `metadata/upstream/`: reduced detection metadata from the bundled grammar packages.
   `metadata/sources.json` records the package versions and repositories.
 - `metadata/fallbacks.json`: rules for packages that omit `tree-sitter.json`,
   including F#, Starlark, TypeScript, Swift, Perl, Objective-C, SQL, Elixir,
@@ -406,10 +407,10 @@ cargo run --example update_metadata --locked
 ```
 
 The updater uses `cargo metadata --locked --offline` to find the direct grammar
-dependencies, copies their `tree-sitter.json` files byte for byte, updates
+dependencies, extracts the detection fields from their `tree-sitter.json` files, updates
 `metadata/sources.json`, and removes obsolete vendored JSON files. It does not
 download anything; run `cargo fetch --locked` first if dependencies are not
-cached. Its `--check` mode verifies the snapshots against the locked packages
+cached. Its `--check` mode verifies the reduced snapshots against the locked packages
 without modifying files. Commit the refreshed files with `Cargo.lock`.
 
 Grammar dependencies may use Cargo aliases (Perl uses `ts-parser-perl` under

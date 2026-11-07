@@ -6,6 +6,7 @@ description = "A Git diff driver that reports the change in tree-sitter syntax n
 
 [dependencies]
 regex = "1"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tree-sitter = "0.27.1"
 # Loader 0.27.2 references TagsError even with its tags feature disabled.
