@@ -130,7 +130,7 @@ for each side.
 
 Extensionless scripts can be identified by an interpreter shebang on their
 first line. Custom naming conventions and detection hints can be added to
-`metadata/overrides.json`; rebuild the binary after editing metadata.
+the `OVERRIDES` constant in `src/detection_rules.rs`; rebuild after editing it.
 
 ## Compare files directly
 
@@ -308,12 +308,12 @@ The metadata comes from three places:
 - The grammar dependencies' `tree-sitter.json` files: extracted and reduced
   into Cargo's `OUT_DIR`, then embedded in the binary. No snapshots are saved
   in the source tree.
-- `metadata/fallbacks.json`: rules for packages that omit `tree-sitter.json`,
+- `FALLBACKS` in `src/detection_rules.rs`: rules for packages that omit `tree-sitter.json`,
   including F#, Starlark, TypeScript, Swift, Perl, Objective-C, SQL, Elixir,
   Erlang, Fortran, Nix, and Protocol Buffers. A fallback is used only when its
   grammar has no upstream entry.
-- `metadata/overrides.json`: extra filename aliases and detection hints, parsed
-  using the loader's `LanguageConfigurationJSON` type. File types are added to
+- `OVERRIDES` in `src/detection_rules.rs`: extra filename aliases and detection hints.
+  Rules are typed Rust constants. File types are added to
   upstream lists; regex overrides replace the corresponding upstream rule.
 
 Upstream entries for parsers we do not bundle, such as DTD, PHP-only, and OCaml type
@@ -336,14 +336,14 @@ Selection uses this order:
 For example, an extensionless script beginning with `#!/usr/bin/env python3`
 selects Python. A `.h` header defaults to C, with C++ selected when content
 matches `namespace`, `template`, `class`, or `std::`. These are heuristics,
-customizable through `metadata/overrides.json`. Arbitrary source text without a
+customizable through `OVERRIDES` in `src/detection_rules.rs`. Arbitrary source text without a
 matching filename or first line is not classified.
 
 Shared `.h` headers also select Objective-C for `@interface`, `@protocol`,
 `@class`, or `#import` hints, and Objective-C++ when Objective-C and C++ hints
 occur together. `.m` defaults to Objective-C; MATLAB function/class definitions,
 percent comments, assignments, and common script forms select MATLAB instead.
-These rules are heuristics and can be customized in `metadata/overrides.json`.
+These rules are heuristics and can be customized in `src/detection_rules.rs`.
 The `.mm` extension always selects Objective-C++. Whole build filenames such as
 `CMakeLists.txt`, `Makefile`, and `Gemfile` work in nested directories too.
 
@@ -410,7 +410,9 @@ Grammar dependencies may use Cargo aliases (Perl uses `ts-parser-perl` under
 the `tree-sitter-perl` alias) or local paths (Objective-C++); extraction
 includes both. Local Objective-C++ source updates must follow its vendor README.
 
-Edit `metadata/overrides.json` for project-specific aliases or detection hints;
-keep fallbacks only for missing upstream entries. Rebuild to embed changes.
+Edit `OVERRIDES` in `src/detection_rules.rs` for project-specific aliases or
+detection hints; keep `FALLBACKS` only for missing upstream entries. Use
+`Rule::new(name).files(&[...]).first_line(regex).content(regex)` to define rules,
+omitting methods for fields that need no change. Rebuild to embed changes.
 A new grammar name must also map to a bundled parser in `src/language.rs`;
 metadata alone does not add a parser or trigger downloads.

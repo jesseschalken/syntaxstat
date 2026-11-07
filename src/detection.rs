@@ -1,8 +1,7 @@
-use std::collections::BTreeMap;
 use std::path::Path;
 
+use crate::detection_rules::{FALLBACKS, OVERRIDES, Rule};
 use regex::Regex;
-use tree_sitter_loader::LanguageConfigurationJSON;
 
 use crate::language::SourceLanguage;
 use crate::metadata::{Grammar, LanguageMetadata};
@@ -16,8 +15,8 @@ fn parse_metadata(json: &str) -> Result<LanguageMetadata, String> {
 
 fn merge_metadata(
     upstream: &[(&str, &str)],
-    fallbacks: &str,
-    overrides: &str,
+    fallbacks: &[Rule],
+    overrides: &[Rule],
 ) -> Result<Vec<Grammar>, String> {
     let mut grammars: Vec<Grammar> = Vec::new();
     for (filename, json) in upstream {
@@ -41,7 +40,8 @@ fn merge_metadata(
             grammars.push(grammar);
         }
     }
-    for grammar in parse_metadata(fallbacks)?.grammars {
+    for rule in fallbacks {
+        let grammar = rule.to_grammar();
         let language = SourceLanguage::from_name(&grammar.name)?;
         if !grammars
             .iter()
@@ -50,26 +50,25 @@ fn merge_metadata(
             grammars.push(grammar);
         }
     }
-    let overrides: BTreeMap<String, LanguageConfigurationJSON> = serde_json::from_str(overrides)
-        .map_err(|error| format!("invalid metadata overrides: {error}"))?;
-    for (name, config) in overrides {
+    for config in overrides {
+        let name = config.name;
         let grammar = grammars
             .iter_mut()
             .find(|grammar| grammar.name == name)
             .ok_or_else(|| format!("metadata override has no bundled grammar: '{name}'"))?;
-        if let Some(extra_types) = config.file_types {
+        if !config.file_types.is_empty() {
             let types = grammar.file_types.get_or_insert_default();
-            for file_type in extra_types {
-                if !types.contains(&file_type) {
-                    types.push(file_type);
+            for file_type in config.file_types {
+                if !types.iter().any(|existing| existing == file_type) {
+                    types.push((*file_type).into());
                 }
             }
         }
         if config.first_line_regex.is_some() {
-            grammar.first_line_regex = config.first_line_regex;
+            grammar.first_line_regex = config.first_line_regex.map(str::to_owned);
         }
         if config.content_regex.is_some() {
-            grammar.content_regex = config.content_regex;
+            grammar.content_regex = config.content_regex.map(str::to_owned);
         }
     }
     Ok(grammars)
@@ -88,11 +87,7 @@ pub struct LanguageDetector {
 
 impl LanguageDetector {
     pub fn bundled() -> Result<Self, String> {
-        Self::from_grammars(merge_metadata(
-            UPSTREAM_METADATA,
-            include_str!("../metadata/fallbacks.json"),
-            include_str!("../metadata/overrides.json"),
-        )?)
+        Self::from_grammars(merge_metadata(UPSTREAM_METADATA, FALLBACKS, OVERRIDES)?)
     }
 
     #[cfg(test)]
@@ -213,6 +208,7 @@ fn select_by_content<'a>(
 #[cfg(test)]
 mod tests {
     use super::{LanguageDetector, merge_metadata};
+    use crate::detection_rules::Rule;
     use crate::language::SourceLanguage;
     use std::path::Path;
 
@@ -399,10 +395,8 @@ mod tests {
         let upstream = metadata(serde_json::json!([
             { "name": "python", "scope": "source.python", "file-types": ["upstream"], "first-line-regex": "^upstream-python" }
         ]));
-        let fallbacks = metadata(serde_json::json!([]));
-        let overrides = r#"{"python": {"file-types": ["extra", "upstream"]}}"#;
-        let grammars =
-            merge_metadata(&[("python.json", &upstream)], &fallbacks, overrides).unwrap();
+        let overrides = &[Rule::new("python").files(&["extra", "upstream"])];
+        let grammars = merge_metadata(&[("python.json", &upstream)], &[], overrides).unwrap();
         assert_eq!(
             grammars[0].file_types.as_deref().unwrap(),
             ["upstream", "extra"]
@@ -426,12 +420,12 @@ mod tests {
             { "name": "python", "scope": "source.python", "file-types": ["new"] },
             { "name": "unbundled", "scope": "source.unbundled", "file-types": ["unbundled"] }
         ]));
-        let fallbacks = metadata(serde_json::json!([
-            { "name": "python", "scope": "source.python", "file-types": ["old"] },
-            { "name": "typescript", "scope": "source.ts", "file-types": ["ts"] }
-        ]));
+        let fallbacks = &[
+            Rule::new("python").files(&["old"]),
+            Rule::new("typescript").files(&["ts"]),
+        ];
         let detector = LanguageDetector::from_grammars(
-            merge_metadata(&[("upstream.json", &upstream)], &fallbacks, "{}").unwrap(),
+            merge_metadata(&[("upstream.json", &upstream)], fallbacks, &[]).unwrap(),
         )
         .unwrap();
         assert_eq!(
@@ -463,9 +457,8 @@ mod tests {
 
     #[test]
     fn overrides_cannot_silently_introduce_an_unbundled_parser() {
-        let empty = metadata(serde_json::json!([]));
         assert!(
-            merge_metadata(&[], &empty, r#"{"unbundled": {"file-types": ["unknown"]}}"#)
+            merge_metadata(&[], &[], &[Rule::new("unbundled").files(&["unknown"])])
                 .err()
                 .unwrap()
                 .contains("no bundled grammar")

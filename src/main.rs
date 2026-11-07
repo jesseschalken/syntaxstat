@@ -1,4 +1,5 @@
 mod detection;
+mod detection_rules;
 mod directory;
 mod language;
 mod metadata;
