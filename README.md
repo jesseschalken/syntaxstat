@@ -72,6 +72,51 @@ Add the desired patterns to that repository's `.gitattributes`, for example:
 *.bazel diff=ast-count
 BUILD diff=ast-count
 WORKSPACE diff=ast-count
+*.swift diff=ast-count
+*.dart diff=ast-count
+*.pl diff=ast-count
+*.pm diff=ast-count
+*.m diff=ast-count
+*.mm diff=ast-count
+*.cmake diff=ast-count
+CMakeLists.txt diff=ast-count
+*.mk diff=ast-count
+*.mak diff=ast-count
+Makefile diff=ast-count
+GNUmakefile diff=ast-count
+*.lua diff=ast-count
+*.rb diff=ast-count
+Gemfile diff=ast-count
+Rakefile diff=ast-count
+*.php diff=ast-count
+*.sh diff=ast-count
+*.bash diff=ast-count
+*.ps1 diff=ast-count
+*.psm1 diff=ast-count
+*.psd1 diff=ast-count
+*.html diff=ast-count
+*.css diff=ast-count
+*.sql diff=ast-count
+*.r diff=ast-count
+*.R diff=ast-count
+*.jl diff=ast-count
+*.ex diff=ast-count
+*.exs diff=ast-count
+*.erl diff=ast-count
+*.hrl diff=ast-count
+*.zig diff=ast-count
+*.toml diff=ast-count
+Dockerfile diff=ast-count
+Containerfile diff=ast-count
+*.f diff=ast-count
+*.f90 diff=ast-count
+*.F90 diff=ast-count
+*.hcl diff=ast-count
+*.tf diff=ast-count
+*.tfvars diff=ast-count
+*.nix diff=ast-count
+*.sol diff=ast-count
+*.proto diff=ast-count
 ```
 
 Then use `git diff` as usual, or `git diff --cached` for staged changes.
@@ -191,6 +236,35 @@ error, with no partial report. Successful directory comparisons exit with 0.
 | `ocaml-interface` | `.mli` |
 | `haskell` | `.hs`, `.hs-boot` |
 | `starlark` | `.bzl`, `.star`, `.bazel`; `BUILD`, `WORKSPACE` |
+| `swift` | `.swift` (including `Package.swift`) |
+| `dart` | `.dart` |
+| `perl` | `.pl`, `.pm`, `.t`, `.psgi` |
+| `objc` (Objective-C) | `.m`, `.h`, `.objc`; content distinguishes shared extensions |
+| `objcpp` (Objective-C++) | `.mm`; `.h` with both Objective-C and C++ hints |
+| `cmake` | `.cmake`, `.cmake.in`; `CMakeLists.txt` |
+| `make` (Makefile) | `.mk`, `.mak`, `.dsp`; `Makefile`, `makefile`, `MAKEFILE`, `GNUmakefile`, `Makefile.am`, `Makefile.in` |
+| `lua` | `.lua` |
+| `ruby` | `.rb`, `.rake`, `.gemspec`; `Gemfile`, `Rakefile`, `Guardfile`, `Vagrantfile`, `Brewfile` |
+| `php` | `.php`, `.php3`, `.php4`, `.php5`, `.php7`, `.php8`, `.phtml` |
+| `bash` (shell) | `.sh`, `.bash`, `.ebuild`, `.eclass`; `.bashrc`, `.bash_profile`, `.bash_login`, `.bash_logout`, `.profile` |
+| `powershell` | `.ps1`, `.psm1`, `.psd1` |
+| `html` | `.html`, `.htm`, `.xhtml` |
+| `css` | `.css` |
+| `sql` | `.sql` |
+| `r` | `.r`, `.R` |
+| `julia` | `.jl` |
+| `elixir` | `.ex`, `.exs` |
+| `erlang` | `.erl`, `.hrl`, `.escript` |
+| `zig` | `.zig` |
+| `toml` | `.toml` |
+| `dockerfile` | `.dockerfile`, `.docker`, `.container`; `Dockerfile`, `Containerfile` |
+| `fortran` | `.f`, `.for`, `.ftn`, `.f77`, `.f90`, `.f95`, `.f03`, `.f08`, `.f18` |
+| `matlab` | `.m` with MATLAB hints; Octave shebangs |
+| `hcl` | `.hcl` |
+| `terraform` (using the HCL parser) | `.tf`, `.tfvars` |
+| `nix` | `.nix` |
+| `solidity` | `.sol` |
+| `proto` (Protocol Buffers) | `.proto` |
 
 Extensions are case insensitive except `.C` and `.H`, which select C++.
 Files without a supported filename or matching first-line rule produce an
@@ -199,6 +273,18 @@ error; apply attributes only to supported files or extend the detection metadata
 F# signatures and OCaml interfaces select their dedicated grammar automatically.
 Starlark uses its own grammar, including for `BUILD.bazel`,
 `WORKSPACE.bazel`, and `MODULE.bazel`.
+
+Objective-C++ uses a dedicated grammar that handles mixed Objective-C and C++,
+including message sends, templates, and namespaces. Its pinned MIT-licensed
+sources and local Rust bindings live in
+[`vendor/tree-sitter-objcpp`](vendor/tree-sitter-objcpp/README.md). The generated
+C parser is stored compressed and unpacked during compilation. Building it
+requires only the same Rust and C/C++ toolchain used by the other grammars.
+
+PHP includes its PHP/HTML grammar; shell scripts use the Bash grammar. SQL uses
+the `tree-sitter-sequel` grammar, and Terraform files use the HCL parser.
+Embedded JavaScript/CSS in HTML and shell commands in build files are not
+parsed separately.
 
 The grammars are compiled into the binary; no parser downloads are needed at
 runtime. TOON uses the [tree-sitter-toon grammar](https://github.com/3swordman/tree-sitter-toon)
@@ -214,16 +300,17 @@ grammar packages selected by `Cargo.lock`. It deserializes those files using
 
 The metadata lives in three places:
 
-- `metadata/upstream/`: unmodified metadata from 17 grammar packages.
+- `metadata/upstream/`: unmodified metadata from the bundled grammar packages.
   `metadata/sources.json` records the package versions and repositories.
-- `metadata/fallbacks.json`: rules for F#, Starlark, and TypeScript, whose current
-  packages omit `tree-sitter.json`. A fallback is used only when its grammar
-  has no upstream entry.
+- `metadata/fallbacks.json`: rules for packages that omit `tree-sitter.json`,
+  including F#, Starlark, TypeScript, Swift, Perl, Objective-C, SQL, Elixir,
+  Erlang, Fortran, Nix, and Protocol Buffers. A fallback is used only when its
+  grammar has no upstream entry.
 - `metadata/overrides.json`: extra filename aliases and detection hints, parsed
   using the loader's `LanguageConfigurationJSON` type. File types are added to
   upstream lists; regex overrides replace the corresponding upstream rule.
 
-Upstream entries for parsers we do not bundle, such as DTD and OCaml type
+Upstream entries for parsers we do not bundle, such as DTD, PHP-only, and OCaml type
 expressions, are ignored. Parser functions remain linked into the binary;
 no `Loader` is constructed, and no grammars are discovered, compiled, or loaded
 from disk at runtime. `build.rs` embeds the vendored files without accessing the
@@ -245,6 +332,14 @@ matches `namespace`, `template`, `class`, or `std::`. These are heuristics,
 customizable through `metadata/overrides.json`. Arbitrary source text without a
 matching filename or first line is not classified.
 
+Shared `.h` headers also select Objective-C for `@interface`, `@protocol`,
+`@class`, or `#import` hints, and Objective-C++ when Objective-C and C++ hints
+occur together. `.m` defaults to Objective-C; MATLAB function/class definitions,
+percent comments, assignments, and common script forms select MATLAB instead.
+These rules are heuristics and can be customized in `metadata/overrides.json`.
+The `.mm` extension always selects Objective-C++. Whole build filenames such as
+`CMakeLists.txt`, `Makefile`, and `Gemfile` work in nested directories too.
+
 When used by Git, filename rules use the original repository names, and content
 rules use the actual before/after files. Neither content detection nor parsing
 opens the logical repository path. Each side is identified independently, with
@@ -255,19 +350,25 @@ the other side's grammar as fallback when needed (including additions/deletions)
 - Exclude comment nodes and their entire subtrees, including documentation
   comments (such as Rust docs, Java/Kotlin/C# docs, and Haskell Haddock) and XML
   comments. Clojure `#_` reader-discard forms and XML prologs containing only
-  comments are also excluded. Clojure `(comment ...)` remains a macro call and
-  is counted as code.
+  comments are also excluded, along with Perl POD documentation, Dart doc
+  comments, Swift multiline comments, and CMake bracket comments. Clojure
+  `(comment ...)` remains a macro call and is counted as code. SQL `COMMENT ON`
+  statements and Elixir `@doc`/`@moduledoc` attributes are code, not comments.
 - Count all other nodes exposed by tree-sitter, including the root, named nodes,
   and anonymous nodes such as punctuation and keywords. This is a concrete
   syntax tree count, rather than a count of only AST named nodes.
 - Count error and missing nodes produced by tree-sitter's error recovery, so
   incomplete source can still be compared. Counts depend on grammar versions
   and their syntax coverage. The current F# grammar recovers some nested block
-  comments as errors, which can affect the count.
+  comments as errors; the PowerShell grammar recovers empty and comment-only
+  files as errors. Recovery nodes can affect the count even when comments are
+  excluded.
 - A missing side (`/dev/null`, including on Windows) has zero nodes. An existing
   empty file still has its grammar's root node.
 - Ordinary formatting changes generally preserve counts. Equal counts do not
   imply equivalent code; renaming identifiers and many other edits can print `+0`.
+  Some grammars expose significant newlines: adding a final newline to a
+  comment-only MATLAB file can add a node.
 - Files must contain UTF-8 source. Files are parsed independently; embedded
   language injections and macro expansion are not performed.
 - Traversal uses a tree cursor, with no recursive Rust calls.
@@ -306,6 +407,10 @@ dependencies, copies their `tree-sitter.json` files byte for byte, updates
 download anything; run `cargo fetch --locked` first if dependencies are not
 cached. Its `--check` mode verifies the snapshots against the locked packages
 without modifying files. Commit the refreshed files with `Cargo.lock`.
+
+Grammar dependencies may use Cargo aliases (Perl uses `ts-parser-perl` under
+the `tree-sitter-perl` alias) or local paths (Objective-C++); the updater
+includes both. Local Objective-C++ source updates must follow its vendor README.
 
 Edit `metadata/overrides.json` for project-specific aliases or detection hints;
 keep fallbacks only for missing upstream entries. Rebuild to embed changes.

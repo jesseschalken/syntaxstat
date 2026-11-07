@@ -233,6 +233,25 @@ mod tests {
             ("#!/usr/bin/env ocaml\n", SourceLanguage::Ocaml),
             ("#!/usr/bin/env runghc\n", SourceLanguage::Haskell),
             ("#!/usr/bin/env starlark\n", SourceLanguage::Starlark),
+            ("#!/usr/bin/env swift\n", SourceLanguage::Swift),
+            ("#!/usr/bin/env dart\n", SourceLanguage::Dart),
+            ("#!/usr/bin/perl5.40\n", SourceLanguage::Perl),
+            ("#!/usr/bin/lua5.4\n", SourceLanguage::Lua),
+            ("#!/usr/bin/env luajit\n", SourceLanguage::Lua),
+            ("#!/usr/bin/env ruby\n", SourceLanguage::Ruby),
+            ("#!/usr/bin/env php\n", SourceLanguage::Php),
+            ("<?php\necho 1;\n", SourceLanguage::Php),
+            ("#!/bin/bash\n", SourceLanguage::Bash),
+            (
+                "#!/usr/bin/env -S pwsh -NoProfile\n",
+                SourceLanguage::PowerShell,
+            ),
+            ("#!/usr/bin/env Rscript --vanilla\n", SourceLanguage::R),
+            ("#!/usr/bin/env julia\n", SourceLanguage::Julia),
+            ("#!/usr/bin/env elixir\n", SourceLanguage::Elixir),
+            ("#!/usr/bin/env escript\n", SourceLanguage::Erlang),
+            ("#!/usr/bin/env octave-cli\n", SourceLanguage::Matlab),
+            ("#!/usr/bin/env nix-shell\n", SourceLanguage::Nix),
             (
                 "\u{feff}<?xml version=\"1.0\"?><root/>",
                 SourceLanguage::Xml,
@@ -269,6 +288,36 @@ mod tests {
             ("code.h", "class Value {};", SourceLanguage::Cpp),
             ("code.h", "namespace sample {}", SourceLanguage::Cpp),
             ("code.h", "std::string value;", SourceLanguage::Cpp),
+            (
+                "code.h",
+                "@interface Sample\n@end",
+                SourceLanguage::ObjectiveC,
+            ),
+            (
+                "code.h",
+                "/* Documentation */\n@interface Sample\n@end",
+                SourceLanguage::ObjectiveC,
+            ),
+            (
+                "code.h",
+                "#import <Foundation/Foundation.h>\n@class Sample;",
+                SourceLanguage::ObjectiveC,
+            ),
+            (
+                "code.h",
+                "@interface Sample\n@end\nnamespace detail {}",
+                SourceLanguage::ObjectiveCpp,
+            ),
+            (
+                "code.h",
+                "template<class T> class Box {};\n@interface Sample\n@end",
+                SourceLanguage::ObjectiveCpp,
+            ),
+            (
+                "code.h",
+                "class Box {};\n@interface Sample\n@end",
+                SourceLanguage::ObjectiveCpp,
+            ),
             ("code.H", "int value;", SourceLanguage::Cpp),
             ("code.C", "int value;", SourceLanguage::Cpp),
             ("code.c", "int value;", SourceLanguage::C),
@@ -280,6 +329,64 @@ mod tests {
                 "{filename}: {source}"
             );
         }
+    }
+
+    #[test]
+    fn distinguishes_objective_c_from_matlab_without_changing_other_extensions() {
+        let detector = LanguageDetector::bundled().unwrap();
+        for (filename, source, expected) in [
+            (
+                "sample.m",
+                "@implementation Sample\n@end\n",
+                SourceLanguage::ObjectiveC,
+            ),
+            (
+                "sample.m",
+                "#import <Foundation/Foundation.h>\n",
+                SourceLanguage::ObjectiveC,
+            ),
+            (
+                "sample.m",
+                "/* Documentation */\n@implementation Sample\n- (void)update {\n  x = 1;\n}\n@end\n",
+                SourceLanguage::ObjectiveC,
+            ),
+            (
+                "sample.m",
+                "function y = twice(x)\ny = x * 2;\nend\n",
+                SourceLanguage::Matlab,
+            ),
+            ("sample.m", "x = 1;\n", SourceLanguage::Matlab),
+            ("sample.m", "% Documentation\n", SourceLanguage::Matlab),
+            (
+                "sample.m",
+                "int main(void) { return 0; }",
+                SourceLanguage::ObjectiveC,
+            ),
+            ("sample.m", "", SourceLanguage::ObjectiveC),
+            ("sample.mm", "int x = 1;", SourceLanguage::ObjectiveCpp),
+            (
+                "sample.c",
+                "#import <Foundation/Foundation.h>\n",
+                SourceLanguage::C,
+            ),
+            ("sample.ml", "let x = 1", SourceLanguage::Ocaml),
+            (
+                "Makefile.am",
+                "bin_PROGRAMS = sample\n",
+                SourceLanguage::Make,
+            ),
+            ("CMakeLists.txt", "project(Sample)\n", SourceLanguage::CMake),
+        ] {
+            assert_eq!(
+                detector.detect(Path::new(filename), source),
+                Some(expected),
+                "{filename}"
+            );
+        }
+        assert_eq!(
+            detector.detect(Path::new("readme.txt"), "project(Sample)\n"),
+            None
+        );
     }
 
     fn metadata(grammars: serde_json::Value) -> String {

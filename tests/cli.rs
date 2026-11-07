@@ -174,6 +174,127 @@ fn comment_edits_do_not_change_counts() {
             "-- Leading\nmodule Sample where\n-- | Haddock docs\nx = 1 {- Trailing -}\n",
         ),
         ("bzl", "x = 1\n", "# Leading\nx = 1 # Trailing\n"),
+        (
+            "swift",
+            "let x = 1\n",
+            "// Leading\n/* Block */\nlet x = 1 // Trailing\n",
+        ),
+        (
+            "dart",
+            "int x = 1;\n",
+            "/// Docs\n/** Block docs */\nint x = 1; // Trailing\n",
+        ),
+        (
+            "pl",
+            "my $x = 1;\n",
+            "# Leading\n=head1 Docs\n\nDocumentation.\n\n=cut\n\nmy $x = 1; # Trailing\n",
+        ),
+        (
+            "m",
+            "@interface Sample\n@end\n",
+            "// Leading\n/** Docs */\n@interface Sample\n@end // Trailing\n",
+        ),
+        (
+            "mm",
+            "@interface Sample\n@end\nnamespace detail {}\n",
+            "// Leading\n/* Block */\n@interface Sample\n@end\nnamespace detail {} // Trailing\n",
+        ),
+        (
+            "cmake",
+            "set(X 1)\n",
+            "# Leading\n#[=[ Block ]=]\nset(X 1) # Trailing\n",
+        ),
+        ("mk", "X = 1\n", "# Leading\nX = 1 # Trailing\n"),
+        (
+            "lua",
+            "local x = 1\n",
+            "-- Leading\n--[=[ Block ]=]\nlocal x = 1 -- Trailing\n",
+        ),
+        (
+            "rb",
+            "x = 1\n",
+            "# Leading\n=begin\nBlock docs\n=end\nx = 1 # Trailing\n",
+        ),
+        (
+            "php",
+            "<?php\n$x = 1;\n",
+            "<?php\n// Leading\n/** Docs */\n$x = 1; /* Trailing */\n",
+        ),
+        ("sh", "x=1\n", "# Leading\nx=1 # Trailing\n"),
+        (
+            "ps1",
+            "$x = 1\n",
+            "# Leading\n<# Block #>\n$x = 1 # Trailing\n",
+        ),
+        (
+            "html",
+            "<p>Hello</p>",
+            "<!-- Leading --><p><!-- Inside -->Hello</p><!-- Trailing -->",
+        ),
+        (
+            "css",
+            "body { color: red; }\n",
+            "/* Leading */ body { /* Inside */ color: red; } /* Trailing */\n",
+        ),
+        (
+            "sql",
+            "SELECT 1;\n",
+            "-- Leading\n/* Block */ SELECT 1; -- Trailing\n",
+        ),
+        ("R", "x <- 1\n", "# Leading\nx <- 1 # Trailing\n"),
+        (
+            "jl",
+            "x = 1\n",
+            "# Leading\n#= Block =#\nx = 1 # Trailing\n",
+        ),
+        ("ex", "x = 1\n", "# Leading\nx = 1 # Trailing\n"),
+        ("erl", "x() -> 1.\n", "% Leading\nx() -> 1. % Trailing\n"),
+        (
+            "zig",
+            "const x = 1;\n",
+            "//! Module docs\n/// Docs\nconst x = 1; // Trailing\n",
+        ),
+        ("toml", "x = 1\n", "# Leading\nx = 1 # Trailing\n"),
+        (
+            "Dockerfile",
+            "FROM alpine\n",
+            "# Leading\nFROM alpine\n# Trailing\n",
+        ),
+        (
+            "f90",
+            "program sample\nend program sample\n",
+            "! Leading\nprogram sample ! Inside\nend program sample\n! Trailing\n",
+        ),
+        (
+            "m",
+            "x = 1;\n",
+            "% Leading\n%{\nBlock\n%}\nx = 1; % Trailing\n",
+        ),
+        (
+            "hcl",
+            "x = 1\n",
+            "# Leading\n/* Block */\nx = 1 // Trailing\n",
+        ),
+        (
+            "tf",
+            "locals { x = 1 }\n",
+            "# Leading\n/* Block */\nlocals { x = 1 } // Trailing\n",
+        ),
+        (
+            "nix",
+            "{ x = 1; }\n",
+            "# Leading\n/* Block */ { x = 1; } # Trailing\n",
+        ),
+        (
+            "sol",
+            "contract Sample {}\n",
+            "// Leading\n/// Docs\n/** Block docs */\ncontract Sample {} // Trailing\n",
+        ),
+        (
+            "proto",
+            "message Sample {}\n",
+            "// Leading\n/* Block */\nmessage Sample {} // Trailing\n",
+        ),
     ] {
         let files = Files::new(source.as_bytes(), commented.as_bytes(), extension);
         eprintln!("Checking {extension}: {commented}");
@@ -210,8 +331,39 @@ fn comment_only_files_count_like_empty_files() {
         ("mli", "(* Comment *)\n(** Docs *)\n"),
         ("hs", "-- Comment\n{- Block -}\n-- | Haddock\n"),
         ("bzl", "# Comment\n"),
+        ("swift", "// Comment\n/* Block */\n"),
+        (
+            "dart",
+            "// Comment\n/* Block */\n/// Docs\n/** Block docs */\n",
+        ),
+        ("pl", "# Comment\n=head1 Docs\n\nDocumentation.\n\n=cut\n"),
+        ("objc", "// Comment\n/* Block */\n"),
+        ("mm", "// Comment\n/* Block */\n"),
+        ("cmake", "# Comment\n#[=[ Block ]=]\n"),
+        ("mk", "# Comment\n"),
+        ("lua", "-- Comment\n--[=[ Block ]=]\n"),
+        ("rb", "# Comment\n=begin\nBlock docs\n=end\n"),
+        ("sh", "# Comment\n"),
+        ("html", "<!-- Comment -->"),
+        ("css", "/* Comment */\n"),
+        ("sql", "-- Comment\n/* Block */\n"),
+        ("R", "# Comment\n"),
+        ("jl", "# Comment\n#= Block =#\n"),
+        ("ex", "# Comment\n"),
+        ("erl", "% Comment\n"),
+        ("zig", "// Comment\n/// Docs\n//! Module docs\n"),
+        ("toml", "# Comment\n"),
+        ("Dockerfile", "# Comment\n"),
+        ("f90", "! Comment\n"),
+        ("m", "% Comment\n%{\nBlock\n%}"),
+        ("hcl", "# Comment\n/* Block */\n// Comment\n"),
+        ("tf", "# Comment\n/* Block */\n// Comment\n"),
+        ("nix", "# Comment\n/* Block */\n"),
+        ("sol", "// Comment\n/** Docs */\n"),
+        ("proto", "// Comment\n/* Block */\n"),
     ] {
         let files = Files::new(b"", comment.as_bytes(), extension);
+        eprintln!("Checking comment-only {extension}: {comment}");
         assert_output(run([&files.before, &files.after]), "+0\n");
     }
 }
@@ -220,6 +372,21 @@ fn comment_only_files_count_like_empty_files() {
 fn comment_markers_in_strings_are_still_counted() {
     let files = Files::new(b"", br#""// not a comment""#, "json");
     assert_output(run([&files.before, &files.after]), "+4\n");
+}
+
+#[test]
+fn grammar_recovery_and_significant_newlines_are_still_counted() {
+    // MATLAB exposes the final newline as a syntax token even in comment-only
+    // files. PowerShell's grammar requires a statement and recovers at EOF.
+    for (extension, before, after) in [
+        ("m", "", "% Comment\n"),
+        ("ps1", "", "# Comment\n<# Block #>\n"),
+    ] {
+        let files = Files::new(before.as_bytes(), after.as_bytes(), extension);
+        assert_output(run([&files.before, &files.after]), "+1\n");
+    }
+    let files = Files::new(b"<?php\n", b"<?php\n// Comment\n/** Docs */\n", "php");
+    assert_output(run([&files.before, &files.after]), "+0\n");
 }
 
 #[test]
@@ -252,6 +419,64 @@ fn new_languages_report_increases_and_decreases() {
             "module Sample where\nx = 1\ny = 2\n",
         ),
         ("bzl", "x = 1\n", "x = 1\ny = 2\n"),
+        ("swift", "let x = 1\n", "let x = 1\nlet y = 2\n"),
+        ("dart", "int x = 1;\n", "int x = 1;\nint y = 2;\n"),
+        ("pl", "my $x = 1;\n", "my $x = 1;\nmy $y = 2;\n"),
+        (
+            "m",
+            "@interface Sample\n@end\n",
+            "@interface Sample\n- (int)value;\n@end\n",
+        ),
+        (
+            "mm",
+            "namespace detail {}\n@interface Sample\n@end\n",
+            "namespace detail { int x = 1; }\n@interface Sample\n- (int)value;\n@end\n",
+        ),
+        ("cmake", "set(X 1)\n", "set(X 1)\nset(Y 2)\n"),
+        ("mk", "X = 1\n", "X = 1\nY = 2\n"),
+        ("lua", "local x = 1\n", "local x = 1\nlocal y = 2\n"),
+        ("rb", "x = 1\n", "x = 1\ny = 2\n"),
+        ("php", "<?php\n$x = 1;\n", "<?php\n$x = 1;\n$y = 2;\n"),
+        ("sh", "x=1\n", "x=1\ny=2\n"),
+        ("ps1", "$x = 1\n", "$x = 1\n$y = 2\n"),
+        ("html", "<p>Hello</p>", "<p>Hello</p><p>World</p>"),
+        (
+            "css",
+            "body { color: red; }",
+            "body { color: red; margin: 0; }",
+        ),
+        ("sql", "SELECT 1;", "SELECT 1, 2;"),
+        ("sql", "", "COMMENT ON TABLE users IS 'Documentation';"),
+        ("R", "x <- 1\n", "x <- 1\ny <- 2\n"),
+        ("jl", "x = 1\n", "x = 1\ny = 2\n"),
+        ("ex", "x = 1\n", "x = 1\ny = 2\n"),
+        ("erl", "x() -> 1.\n", "x() -> 1.\ny() -> 2.\n"),
+        ("zig", "const x = 1;\n", "const x = 1;\nconst y = 2;\n"),
+        ("toml", "x = 1\n", "x = 1\ny = 2\n"),
+        (
+            "Dockerfile",
+            "FROM alpine\n",
+            "FROM alpine\nRUN echo hello\n",
+        ),
+        (
+            "f90",
+            "program sample\nend program sample\n",
+            "program sample\ninteger :: x\nx = 1\nend program sample\n",
+        ),
+        ("m", "x = 1;\n", "x = 1;\ny = 2;\n"),
+        ("hcl", "x = 1\n", "x = 1\ny = 2\n"),
+        ("tf", "locals { x = 1 }\n", "locals { x = 1\ny = 2 }\n"),
+        ("nix", "{ x = 1; }", "{ x = 1; y = 2; }"),
+        (
+            "sol",
+            "contract Sample {}",
+            "contract Sample { uint x = 1; }",
+        ),
+        (
+            "proto",
+            "message Sample {}",
+            "message Sample { string name = 1; }",
+        ),
     ] {
         let files = Files::new(before.as_bytes(), after.as_bytes(), extension);
         let output = run([&files.before, &files.after]);

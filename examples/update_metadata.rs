@@ -53,7 +53,10 @@ fn run() -> Result<(), Box<dyn Error>> {
             .find(|package| package["id"] == dependency["pkg"])
             .ok_or("dependency package not found")?;
         let name = package["name"].as_str().ok_or("missing package name")?;
-        if !name.starts_with("tree-sitter-")
+        let is_grammar = dependency["name"]
+            .as_str()
+            .is_some_and(|alias| alias.starts_with("tree_sitter_"));
+        if !is_grammar
             || matches!(
                 name,
                 "tree-sitter-loader" | "tree-sitter-tags" | "tree-sitter-language"

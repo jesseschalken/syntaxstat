@@ -1,2 +1,8 @@
 # Preserve the exact bytes copied from the locked grammar packages.
 metadata/upstream/*.json -text
+# Preserve pinned upstream Objective-C++ sources byte for byte.
+vendor/tree-sitter-objcpp/src/*.c -text
+vendor/tree-sitter-objcpp/src/tree_sitter/*.h -text
+vendor/tree-sitter-objcpp/grammar.js -text
+vendor/tree-sitter-objcpp/tree-sitter.json -text
+vendor/tree-sitter-objcpp/LICENSE -text

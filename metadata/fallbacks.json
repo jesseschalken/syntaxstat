@@ -4,7 +4,16 @@
     { "name": "fsharp_signature", "scope": "source.fsharp.signature", "file-types": ["fsi"] },
     { "name": "starlark", "scope": "source.starlark", "file-types": ["bzl", "star", "bazel", "BUILD", "WORKSPACE"] },
     { "name": "typescript", "scope": "source.ts", "file-types": ["ts", "mts", "cts"] },
-    { "name": "tsx", "scope": "source.tsx", "file-types": ["tsx"] }
+    { "name": "tsx", "scope": "source.tsx", "file-types": ["tsx"] },
+    { "name": "swift", "scope": "source.swift", "file-types": ["swift"] },
+    { "name": "perl", "scope": "source.perl", "file-types": ["pl", "pm", "t", "psgi"] },
+    { "name": "objc", "scope": "source.objc", "file-types": ["m", "h", "objc"] },
+    { "name": "sql", "scope": "source.sql", "file-types": ["sql"] },
+    { "name": "elixir", "scope": "source.elixir", "file-types": ["ex", "exs"] },
+    { "name": "erlang", "scope": "source.erlang", "file-types": ["erl", "hrl", "escript"] },
+    { "name": "fortran", "scope": "source.fortran", "file-types": ["f", "for", "ftn", "f77", "f90", "f95", "f03", "f08", "f18"] },
+    { "name": "nix", "scope": "source.nix", "file-types": ["nix"] },
+    { "name": "proto", "scope": "source.proto", "file-types": ["proto"] }
   ],
   "metadata": {
     "version": "0.1.0",

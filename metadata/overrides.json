@@ -27,5 +27,36 @@
   "yaml": { "first-line-regex": "^%YAML(?:\\s|$)" },
   "ocaml": { "first-line-regex": "^#!.*\\bocaml\\b" },
   "haskell": { "first-line-regex": "^#!.*\\b(?:runhaskell|runghc)\\b" },
-  "starlark": { "first-line-regex": "^#!.*\\bstarlark\\b" }
+  "starlark": { "first-line-regex": "^#!.*\\bstarlark\\b" },
+  "swift": { "first-line-regex": "^#!.*\\bswift\\b" },
+  "dart": { "first-line-regex": "^#!.*\\bdart\\b" },
+  "perl": { "first-line-regex": "^#!.*\\bperl(?:[0-9]+(?:\\.[0-9]+)*)?\\b" },
+  "objc": { "content-regex": "@(?:interface|implementation|protocol|class|property|end|autoreleasepool|selector|synthesize|dynamic|try|catch|finally|throw|synchronized)\\b|(?m)^\\s*#\\s*import\\b|\\z" },
+  "objcpp": { "content-regex": "(?:@(?:interface|implementation|protocol|class|property)\\b|#\\s*import\\b)[\\s\\S]*(?:\\b(?:namespace|template)\\b|\\bstd::|[^@\\w]class\\b)|(?:\\b(?:namespace|template)\\b|\\bstd::|(?:^|[^@\\w])class\\b)[\\s\\S]*(?:@(?:interface|implementation|protocol|class|property)\\b|#\\s*import\\b)" },
+  "cmake": { "file-types": ["cmake.in"] },
+  "make": { "file-types": ["Makefile.am", "Makefile.in"] },
+  "lua": { "first-line-regex": "^#!.*\\b(?:lua(?:[0-9]+(?:\\.[0-9]+)*)?|luajit)\\b" },
+  "ruby": {
+    "file-types": ["rake", "gemspec", "Gemfile", "Rakefile", "Guardfile", "Vagrantfile", "Brewfile"],
+    "first-line-regex": "^#!.*\\b(?:ruby(?:[0-9]+(?:\\.[0-9]+)*)?|jruby)\\b"
+  },
+  "php": {
+    "file-types": ["php3", "php4", "php5", "php7", "php8", "phtml"],
+    "first-line-regex": "^#!.*\\bphp(?:[0-9]+(?:\\.[0-9]+)*)?\\b|^\\s*<\\?php\\b"
+  },
+  "bash": { "file-types": [".profile", ".bash_login", ".bash_logout"] },
+  "powershell": {
+    "file-types": ["psd1"],
+    "first-line-regex": "^#!.*\\b(?:pwsh|powershell)\\b"
+  },
+  "html": { "file-types": ["htm", "xhtml"] },
+  "r": { "first-line-regex": "^#!.*\\bRscript\\b" },
+  "julia": { "first-line-regex": "^#!.*\\bjulia\\b" },
+  "elixir": { "first-line-regex": "^#!.*\\belixir\\b" },
+  "erlang": { "first-line-regex": "^#!.*\\bescript\\b" },
+  "matlab": {
+    "first-line-regex": "^#!.*\\boctave(?:-cli)?\\b",
+    "content-regex": "(?m)^\\s*(?:%|function\\b|classdef\\b|(?:clear|clc|close)\\b|[A-Za-z_]\\w*\\s*(?:=|\\())|\\b(?:end|endfunction)\\s*$|\\.[*^/]"
+  },
+  "nix": { "first-line-regex": "^#!.*\\bnix-shell\\b" }
 }
