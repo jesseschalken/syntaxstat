@@ -53,9 +53,7 @@ impl SourceLanguage {
             "ocaml-interface" | "ocaml_interface" | "mli" => Ok(Self::OcamlInterface),
             "haskell" | "hs" => Ok(Self::Haskell),
             "starlark" | "bzl" => Ok(Self::Starlark),
-            _ => Err(format!(
-                "unsupported language '{name}'; see --help for supported languages"
-            )),
+            _ => Err(format!("unsupported language '{name}'")),
         }
     }
 

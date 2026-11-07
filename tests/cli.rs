@@ -331,29 +331,23 @@ fn git_rename_arguments_are_accepted() {
 }
 
 #[test]
-fn explicit_language_supports_extensionless_files() {
+fn file_comparison_falls_back_to_the_identified_side() {
     let files = Files::new(b"[1]", b"[1,2]", "unknown");
-    assert_output(
-        run([
-            OsStr::new("--language"),
-            OsStr::new("json"),
-            files.before.as_os_str(),
-            files.after.as_os_str(),
-        ]),
-        "+2\n",
-    );
+    let after = files.after.with_extension("json");
+    fs::rename(&files.after, &after).unwrap();
+    assert_output(run([&files.before, &after]), "+2\n");
 }
 
 #[test]
 fn first_line_detection_uses_git_temp_contents_for_extensionless_logical_paths() {
-    for (language, before, after) in [
+    for (extension, before, after) in [
         (
-            "python",
+            "py",
             "#!/usr/bin/env python3\nx = 1\n",
             "#!/usr/bin/env python3\nx = 1\ny = 2\n",
         ),
         (
-            "javascript",
+            "js",
             "#!/usr/bin/env node\nconst x = 1;\n",
             "#!/usr/bin/env node\nconst x = 1;\nconst y = 2;\n",
         ),
@@ -369,15 +363,11 @@ fn first_line_detection_uses_git_temp_contents_for_extensionless_logical_paths()
         ),
     ] {
         let files = Files::new(before.as_bytes(), after.as_bytes(), "tmp");
-        let explicit = run([
-            OsStr::new("--language"),
-            OsStr::new(language),
-            files.before.as_os_str(),
-            files.after.as_os_str(),
-        ]);
-        assert!(explicit.status.success());
-        let expected = String::from_utf8(explicit.stdout).unwrap();
-        assert!(expected.trim().parse::<i128>().unwrap() > 0, "{language}");
+        let known_files = Files::new(before.as_bytes(), after.as_bytes(), extension);
+        let known = run([&known_files.before, &known_files.after]);
+        assert!(known.status.success());
+        let expected = String::from_utf8(known.stdout).unwrap();
+        assert!(expected.trim().parse::<i128>().unwrap() > 0, "{extension}");
         assert_output(
             run([
                 OsStr::new("scripts/logical-name-does-not-exist"),
@@ -391,20 +381,6 @@ fn first_line_detection_uses_git_temp_contents_for_extensionless_logical_paths()
             &expected,
         );
     }
-}
-
-#[test]
-fn explicit_language_overrides_detected_filenames() {
-    let files = Files::new(b"[1]", b"[1,2]", "rs");
-    assert_output(
-        run([
-            OsStr::new("--language"),
-            OsStr::new("json"),
-            files.before.as_os_str(),
-            files.after.as_os_str(),
-        ]),
-        "+2\n",
-    );
 }
 
 #[test]
@@ -431,14 +407,14 @@ fn cpp_header_content_selects_the_bundled_cpp_parser() {
         b"namespace sample { class Item {}; }",
         "h",
     );
-    let explicit = run([
-        OsStr::new("--language"),
-        OsStr::new("cpp"),
-        files.before.as_os_str(),
-        files.after.as_os_str(),
-    ]);
-    assert!(explicit.status.success());
-    let expected = String::from_utf8(explicit.stdout).unwrap();
+    let cpp_files = Files::new(
+        b"namespace sample {}",
+        b"namespace sample { class Item {}; }",
+        "cpp",
+    );
+    let known = run([&cpp_files.before, &cpp_files.after]);
+    assert!(known.status.success());
+    let expected = String::from_utf8(known.stdout).unwrap();
     assert!(expected.trim().parse::<i128>().unwrap() > 0);
     assert_output(run([&files.before, &files.after]), &expected);
 }
@@ -472,13 +448,7 @@ fn reports_errors_on_stderr_without_a_partial_delta() {
 
 #[test]
 fn rejects_invalid_arguments_and_unmerged_paths() {
-    for args in [
-        vec![],
-        vec!["--language"],
-        vec!["--language", "unknown"],
-        vec!["--bad"],
-        vec!["conflicted.rs"],
-    ] {
+    for args in [vec![], vec!["--bad"], vec!["conflicted.rs"]] {
         let output = run(args);
         assert_eq!(output.status.code(), Some(2));
         assert!(output.stdout.is_empty());
@@ -487,14 +457,42 @@ fn rejects_invalid_arguments_and_unmerged_paths() {
 }
 
 #[test]
-fn help_and_version_are_available() {
-    let output = run(["--help"]);
-    assert!(output.status.success());
-    assert!(String::from_utf8_lossy(&output.stdout).contains("USAGE:"));
-    assert_output(
-        run(["--version"]),
-        concat!("git-ast-count ", env!("CARGO_PKG_VERSION"), "\n"),
-    );
+fn removed_flags_and_short_aliases_are_rejected() {
+    let files = Files::new(b"[1]", b"[1,2]", "json");
+    for flag in ["--language", "--help", "--version", "-l", "-h", "-V"] {
+        let output = run([
+            OsStr::new(flag),
+            files.before.as_os_str(),
+            files.after.as_os_str(),
+        ]);
+        assert_eq!(output.status.code(), Some(2), "{flag}");
+        assert!(output.stdout.is_empty(), "{flag}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("unexpected option"),
+            "{flag}"
+        );
+    }
+}
+
+#[test]
+fn argument_delimiter_allows_dash_prefixed_paths() {
+    let directory = tempfile::tempdir().unwrap();
+    fs::write(
+        directory.path().join("--help"),
+        "#!/usr/bin/env python3\nx = 1\n",
+    )
+    .unwrap();
+    fs::write(
+        directory.path().join("--version"),
+        "#!/usr/bin/env python3\nx = 1\ny = 2\n",
+    )
+    .unwrap();
+    let output = Command::new(binary())
+        .current_dir(directory.path())
+        .args(["--", "--help", "--version"])
+        .output()
+        .unwrap();
+    assert_output(output, "+5\n");
 }
 
 fn git(directory: &Path, args: &[&str]) -> Output {
@@ -765,20 +763,6 @@ fn directory_report_handles_empty_and_identical_directories() {
     assert_output(
         run([&directories.before, &directories.before]),
         " 0 files changed, +0 nodes total\n",
-    );
-}
-
-#[test]
-fn directory_report_supports_language_overrides() {
-    let directories = Directories::new(&[("data.txt", b"[1]")], &[("data.txt", b"[1,2]")]);
-    assert_output(
-        run([
-            OsStr::new("--language"),
-            OsStr::new("json"),
-            directories.before.as_os_str(),
-            directories.after.as_os_str(),
-        ]),
-        " data.txt | +2\n 1 file changed, +2 nodes total\n",
     );
 }
 

@@ -13,77 +13,28 @@ use detection::LanguageDetector;
 use language::SourceLanguage;
 use tree_sitter::Parser;
 
-const HELP: &str = "git-ast-count - report the signed change in syntax tree node count
-
-USAGE:
-    git-ast-count [--language LANGUAGE] BEFORE AFTER
-    git-ast-count [--language LANGUAGE] BEFORE_DIR AFTER_DIR
-    git-ast-count [--language LANGUAGE] PATH OLD_FILE OLD_HEX OLD_MODE NEW_FILE NEW_HEX NEW_MODE [NEW_PATH RENAME_INFO]
-
-LANGUAGES:
-    rust, python, javascript (including JSX), typescript, tsx, json, c, cpp, go
-    fsharp (f#), fsharp-signature, csharp (c#), clojure, scala, kotlin, java
-    xml, yaml, toon, ocaml, ocaml-interface, haskell, starlark
-
-Language is detected from the original filename, with first-line fallback.
-Metadata content rules resolve ambiguous extensions. Use --language to override.
-Use -- before filenames that begin with a dash.
-
-Output is AFTER minus BEFORE, e.g. +12, -4, or +0, followed by a newline.
-Tree-sitter nodes include the root, punctuation, and error-recovery nodes.
-Comments and their children are excluded. /dev/null means zero nodes.
-Two directories produce a per-file report and a signed total. Identical files
-are omitted; changed unsupported or binary files are marked as skipped.
-Successful comparisons exit with 0; errors exit with 2.
-
-OPTIONS:
-    -l, --language LANGUAGE    Override the grammar for all input files
-    -h, --help                 Show this help
-    -V, --version              Show the version
-";
+const USAGE: &str = "usage: git-ast-count [--] BEFORE AFTER
+       git-ast-count [--] PATH OLD_FILE OLD_HEX OLD_MODE NEW_FILE NEW_HEX NEW_MODE [NEW_PATH RENAME_INFO]";
 
 struct Comparison {
     before: PathBuf,
     after: PathBuf,
     before_name: PathBuf,
     after_name: PathBuf,
-    language: Option<SourceLanguage>,
 }
 
-enum Command {
-    Compare(Comparison),
-    Help,
-    Version,
-}
-
-fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
+fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Comparison, String> {
     let mut args = args.into_iter().peekable();
-    let mut language = None;
-    while let Some(arg) = args.peek() {
-        if arg == "--" {
-            args.next();
-            break;
-        }
-        if arg == "--help" || arg == "-h" {
-            return Ok(Command::Help);
-        }
-        if arg == "--version" || arg == "-V" {
-            return Ok(Command::Version);
-        }
-        if arg == "--language" || arg == "-l" {
-            args.next();
-            let value = args.next().ok_or("--language requires a language name")?;
-            let value = value.to_str().ok_or("language name must be valid UTF-8")?;
-            language = Some(SourceLanguage::from_name(value)?);
-        } else {
-            if arg.to_string_lossy().starts_with('-') {
-                return Err(format!(
-                    "unknown option: {} (see --help)",
-                    arg.to_string_lossy()
-                ));
-            }
-            break;
-        }
+    if args.peek().is_some_and(|arg| arg == "--") {
+        args.next();
+    } else if let Some(arg) = args
+        .peek()
+        .filter(|arg| arg.to_string_lossy().starts_with('-'))
+    {
+        return Err(format!(
+            "unexpected option '{}'; {USAGE}",
+            arg.to_string_lossy()
+        ));
     }
 
     let paths: Vec<PathBuf> = args.map(PathBuf::from).collect();
@@ -97,21 +48,15 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Command, Strin
                 path.display()
             ));
         }
-        _ => {
-            return Err(
-                "expected two filenames or Git's seven (or nine rename) arguments; see --help"
-                    .into(),
-            );
-        }
+        _ => return Err(USAGE.into()),
     };
 
-    Ok(Command::Compare(Comparison {
+    Ok(Comparison {
         before: before.clone(),
         after: after.clone(),
         before_name: before_name.clone(),
         after_name: after_name.clone(),
-        language,
-    }))
+    })
 }
 
 fn is_missing(path: &Path) -> bool {
@@ -184,16 +129,13 @@ fn count_nodes(source: Option<&str>, language: SourceLanguage) -> Result<usize, 
 
 fn compare_sources(
     detector: &LanguageDetector,
-    language: Option<SourceLanguage>,
     before_name: &Path,
     after_name: &Path,
     before_source: Option<&str>,
     after_source: Option<&str>,
 ) -> Result<Option<i128>, String> {
-    let before_language =
-        language.or_else(|| detector.detect(before_name, before_source.unwrap_or_default()));
-    let after_language =
-        language.or_else(|| detector.detect(after_name, after_source.unwrap_or_default()));
+    let before_language = detector.detect(before_name, before_source.unwrap_or_default());
+    let after_language = detector.detect(after_name, after_source.unwrap_or_default());
     let Some(before_language) = before_language.or(after_language) else {
         return Ok(None);
     };
@@ -212,31 +154,26 @@ fn compare(comparison: Comparison) -> Result<String, String> {
         if !before_directory || !after_directory {
             return Err("both paths must be directories for a directory comparison".into());
         }
-        return directory::compare(&comparison.before, &comparison.after, comparison.language);
+        return directory::compare(&comparison.before, &comparison.after);
     }
     let before_source = read_source(&comparison.before)?;
     let after_source = read_source(&comparison.after)?;
     let detector = LanguageDetector::bundled()?;
     let delta = compare_sources(
         &detector,
-        comparison.language,
         &comparison.before_name,
         &comparison.after_name,
         before_source.as_deref(),
         after_source.as_deref(),
     )?.ok_or_else(|| format!(
-        "unsupported file type for '{}'; select a supported grammar with --language (see --help)",
+        "unsupported file type for '{}'; no language metadata matched the filename or first line",
         comparison.before_name.display()
     ))?;
     Ok(format!("{delta:+}\n"))
 }
 
 fn run() -> Result<(), String> {
-    let output = match parse_args(env::args_os().skip(1))? {
-        Command::Help => HELP.to_owned(),
-        Command::Version => format!("git-ast-count {}\n", env!("CARGO_PKG_VERSION")),
-        Command::Compare(comparison) => compare(comparison)?,
-    };
+    let output = compare(parse_args(env::args_os().skip(1))?)?;
     io::stdout()
         .lock()
         .write_all(output.as_bytes())

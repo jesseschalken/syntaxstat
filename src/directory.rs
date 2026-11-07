@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 
 use crate::compare_sources;
 use crate::detection::LanguageDetector;
-use crate::language::SourceLanguage;
 
 enum Change {
     Counted(i128),
@@ -78,11 +77,7 @@ fn display_path(path: &Path) -> String {
     }
 }
 
-pub fn compare(
-    before: &Path,
-    after: &Path,
-    language: Option<SourceLanguage>,
-) -> Result<String, String> {
+pub fn compare(before: &Path, after: &Path) -> Result<String, String> {
     let before_files = files(before)?;
     let after_files = files(after)?;
     let paths: BTreeSet<_> = before_files.union(&after_files).collect();
@@ -104,14 +99,7 @@ pub fn compare(
             .any(|bytes| bytes.contains(&0));
         let change = match (before_text, after_text) {
             (Ok(before_text), Ok(after_text)) if !contains_nul => {
-                match compare_sources(
-                    &detector,
-                    language,
-                    relative,
-                    relative,
-                    before_text,
-                    after_text,
-                )? {
+                match compare_sources(&detector, relative, relative, before_text, after_text)? {
                     Some(delta) => Change::Counted(delta),
                     None => Change::Skipped("unsupported language"),
                 }

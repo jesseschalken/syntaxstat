@@ -83,28 +83,20 @@ Git's supplied files, because its temporary filenames may have no useful
 extension. Renames across supported file types use the corresponding grammar
 for each side.
 
-For files without a recognizable filename or first line, or to override
-ambiguous headers, configure an explicit grammar:
-
-```sh
-git config diff.ast-python.command 'git-ast-count --language python --'
-```
-
-```gitattributes
-scripts/my-script diff=ast-python
-```
+Extensionless scripts can be identified by an interpreter shebang on their
+first line. Custom naming conventions and detection hints can be added to
+`metadata/overrides.json`; rebuild the binary after editing metadata.
 
 ## Compare files directly
 
 ```sh
 git-ast-count before.rs after.rs
-git-ast-count --language rust before.txt after.txt
 git-ast-count /dev/null added.rs
 git-ast-count deleted.rs /dev/null
-git-ast-count --help
 ```
 
-Options go before the filenames. Use `--` before filenames starting with a dash.
+The binary accepts input paths or Git's external diff arguments, with no command
+flags. Use `--` before filenames starting with a dash.
 If only one side can be identified, its grammar is used for both.
 
 ## Use with git difftool
@@ -141,7 +133,6 @@ directories, so it also works directly:
 
 ```sh
 git-ast-count before-directory after-directory
-git-ast-count --language rust before-directory after-directory
 ```
 
 Example output:
@@ -164,8 +155,8 @@ deletion and an addition; no rename detection is performed.
 Changed unsupported files, files containing NUL bytes, and files that are not
 UTF-8 are listed as skipped. The total is the sum of the reported signed node
 deltas and excludes skipped files. The file count includes every listed path.
-Use `--language` to override detection for all text files in a direct directory
-comparison, or limit Git's pathspec to the languages you want to count.
+Limit Git's pathspec to the languages you want to count, or update detection
+metadata for additional filename conventions.
 
 Traversal includes nested and hidden directories without applying ignore rules.
 File symlinks are followed, including the worktree links created by Git's
@@ -175,7 +166,7 @@ error, with no partial report. Successful directory comparisons exit with 0.
 
 ## Supported grammars
 
-| Language (`--language`) | Detected extensions / filenames |
+| Language | Detected extensions / filenames |
 | --- | --- |
 | `rust` | `.rs` |
 | `python` | `.py`, `.pyi`, `.pyw` |
@@ -186,15 +177,15 @@ error, with no partial report. Successful directory comparisons exit with 0.
 | `c` | `.c`, `.h` |
 | `cpp` | `.cc`, `.cpp`, `.cxx`, `.c++`, `.hh`, `.hpp`, `.hxx`, `.h++`, `.C`, `.H` |
 | `go` | `.go` |
-| `fsharp` (also `f#`) | `.fs`, `.fsx` |
+| `fsharp` (F#) | `.fs`, `.fsx` |
 | `fsharp-signature` | `.fsi` |
-| `csharp` (also `c#`) | `.cs`, `.csx` |
+| `csharp` (C#) | `.cs`, `.csx` |
 | `clojure` | `.clj`, `.cljs`, `.cljc`, `.edn`, `.bb` |
 | `scala` | `.scala`, `.sc`, `.sbt` |
 | `kotlin` | `.kt`, `.kts` |
 | `java` | `.java` |
 | `xml` | `.xml`, `.xsd`, `.xsl`, `.xslt`, `.svg`, `.rng`, `.xaml`, `.axaml`, `.csproj`, `.fsproj`, `.vbproj`, `.props`, `.targets`, `.resx` |
-| `yaml` (also `yml`) | `.yaml`, `.yml` |
+| `yaml` | `.yaml`, `.yml` |
 | `toon` | `.toon` |
 | `ocaml` | `.ml` |
 | `ocaml-interface` | `.mli` |
@@ -203,11 +194,10 @@ error, with no partial report. Successful directory comparisons exit with 0.
 
 Extensions are case insensitive except `.C` and `.H`, which select C++.
 Files without a supported filename or matching first-line rule produce an
-error; apply attributes only to supported files or select a grammar explicitly.
+error; apply attributes only to supported files or extend the detection metadata.
 
 F# signatures and OCaml interfaces select their dedicated grammar automatically.
-Use `--language fsharp-signature` or `--language ocaml-interface` to select these
-grammars explicitly. Starlark uses its own grammar, including for `BUILD.bazel`,
+Starlark uses its own grammar, including for `BUILD.bazel`,
 `WORKSPACE.bazel`, and `MODULE.bazel`.
 
 The grammars are compiled into the binary; no parser downloads are needed at
@@ -241,20 +231,19 @@ Cargo registry or network.
 
 Selection uses this order:
 
-1. An explicit `--language` selects the grammar for both files.
-2. Match the logical filename against `file-types`, preferring the longest
+1. Match the logical filename against `file-types`, preferring the longest
    dot-separated suffix or whole filename, then an exact-case match.
-3. If multiple grammars match, apply their `content-regex` rules. Prefer a
+2. If multiple grammars match, apply their `content-regex` rules. Prefer a
    longer regex match, then a grammar without a content rule, then a rule that
    did not match. Equal scores use catalog order.
-4. If the filename is unrecognized, try `first-line-regex` rules. These recognize
+3. If the filename is unrecognized, try `first-line-regex` rules. These recognize
    supported interpreter shebangs, XML declarations, and YAML version directives.
 
 For example, an extensionless script beginning with `#!/usr/bin/env python3`
 selects Python. A `.h` header defaults to C, with C++ selected when content
-matches `namespace`, `template`, `class`, or `std::`. These are heuristics;
-`--language` provides a deterministic override. Arbitrary source text without
-a matching filename or first line is not classified.
+matches `namespace`, `template`, `class`, or `std::`. These are heuristics,
+customizable through `metadata/overrides.json`. Arbitrary source text without a
+matching filename or first line is not classified.
 
 When used by Git, filename rules use the original repository names, and content
 rules use the actual before/after files. Neither content detection nor parsing
