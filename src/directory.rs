@@ -80,12 +80,11 @@ fn display_path(path: &Path) -> String {
 pub fn compare(before: &Path, after: &Path) -> Result<String, String> {
     let before_files = files(before)?;
     let after_files = files(after)?;
-    let paths: BTreeSet<_> = before_files.union(&after_files).collect();
     let detector = LanguageDetector::bundled()?;
     let mut rows = Vec::new();
     let mut total = 0;
     let mut skipped = 0;
-    for relative in paths {
+    for relative in before_files.union(&after_files) {
         let before = read_file(before, relative, before_files.contains(relative))?;
         let after = read_file(after, relative, after_files.contains(relative))?;
         if before == after {

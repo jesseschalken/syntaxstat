@@ -2,8 +2,9 @@ use std::path::Path;
 
 use crate::detection_rules::{FALLBACKS, OVERRIDES, Rule};
 use regex::Regex;
+use tree_sitter::Language;
 
-use crate::language::SourceLanguage;
+use crate::language::from_name;
 use crate::metadata::{Grammar, LanguageMetadata};
 
 include!(concat!(env!("OUT_DIR"), "/upstream_metadata.rs"));
@@ -25,12 +26,12 @@ fn merge_metadata(
             .grammars
         {
             // A package may also describe parsers we do not bundle (DTD, OCaml types).
-            let Ok(language) = SourceLanguage::from_name(&grammar.name) else {
+            if from_name(&grammar.name).is_err() {
                 continue;
-            };
+            }
             if grammars
                 .iter()
-                .any(|existing| SourceLanguage::from_name(&existing.name) == Ok(language))
+                .any(|existing| existing.name == grammar.name)
             {
                 return Err(format!(
                     "duplicate upstream metadata for '{}'",
@@ -42,10 +43,10 @@ fn merge_metadata(
     }
     for rule in fallbacks {
         let grammar = rule.to_grammar();
-        let language = SourceLanguage::from_name(&grammar.name)?;
+        from_name(&grammar.name)?;
         if !grammars
             .iter()
-            .any(|existing| SourceLanguage::from_name(&existing.name) == Ok(language))
+            .any(|existing| existing.name == grammar.name)
         {
             grammars.push(grammar);
         }
@@ -76,7 +77,7 @@ fn merge_metadata(
 
 struct Candidate {
     grammar: Grammar,
-    language: SourceLanguage,
+    language: Language,
     first_line: Option<Regex>,
     content: Option<Regex>,
 }
@@ -99,7 +100,7 @@ impl LanguageDetector {
         let candidates = grammars
             .into_iter()
             .map(|grammar| {
-                let language = SourceLanguage::from_name(&grammar.name)?;
+                let language = from_name(&grammar.name)?;
                 let compile_regex = |pattern: &Option<String>| {
                     pattern
                         .as_deref()
@@ -122,7 +123,7 @@ impl LanguageDetector {
         Ok(Self { candidates })
     }
 
-    pub fn detect(&self, path: &Path, source: &str) -> Option<SourceLanguage> {
+    pub fn detect(&self, path: &Path, source: &str) -> Option<Language> {
         // Preserve detection by extension even with a non-UTF-8 filename stem.
         let filename = path
             .file_name()
@@ -187,7 +188,7 @@ impl Candidate {
 fn select_by_content<'a>(
     candidates: impl Iterator<Item = &'a Candidate>,
     source: &str,
-) -> Option<SourceLanguage> {
+) -> Option<Language> {
     // Like the loader, prefer longer regex matches, then no regex, then a
     // nonmatching regex. Metadata order provides a deterministic final tie.
     let mut best = None;
@@ -199,61 +200,62 @@ fn select_by_content<'a>(
             None => 0,
         };
         if best.is_none_or(|(_, best_score)| score > best_score) {
-            best = Some((candidate.language, score));
+            best = Some((&candidate.language, score));
         }
     }
-    best.map(|(language, _)| language)
+    best.map(|(language, _)| language.clone())
 }
 
 #[cfg(test)]
 mod tests {
     use super::{LanguageDetector, merge_metadata};
     use crate::detection_rules::Rule;
-    use crate::language::SourceLanguage;
+    use crate::language::from_name;
     use std::path::Path;
+
+    fn language(name: &str) -> tree_sitter::Language {
+        from_name(name).unwrap()
+    }
 
     #[test]
     fn first_line_rules_recognize_scripts_and_data_without_extensions() {
         let detector = LanguageDetector::bundled().unwrap();
         for (source, expected) in [
-            ("#!/usr/bin/env python3\nx = 1\n", SourceLanguage::Python),
-            ("#!/usr/bin/python3.13\nx = 1\n", SourceLanguage::Python),
+            ("#!/usr/bin/env python3\nx = 1\n", language("python")),
+            ("#!/usr/bin/python3.13\nx = 1\n", language("python")),
             (
                 "#!/usr/bin/env -S node --experimental-strip-types\n",
-                SourceLanguage::JavaScript,
+                language("javascript"),
             ),
-            ("#!/usr/bin/env dotnet fsi\n", SourceLanguage::FSharp),
-            ("#!/usr/bin/env bb\n", SourceLanguage::Clojure),
-            ("#!/usr/bin/env scala\n", SourceLanguage::Scala),
-            ("#!/usr/bin/env kotlin\n", SourceLanguage::Kotlin),
-            ("#!/usr/bin/env java --source 21\n", SourceLanguage::Java),
-            ("#!/usr/bin/env ocaml\n", SourceLanguage::Ocaml),
-            ("#!/usr/bin/env runghc\n", SourceLanguage::Haskell),
-            ("#!/usr/bin/env starlark\n", SourceLanguage::Starlark),
-            ("#!/usr/bin/env swift\n", SourceLanguage::Swift),
-            ("#!/usr/bin/env dart\n", SourceLanguage::Dart),
-            ("#!/usr/bin/perl5.40\n", SourceLanguage::Perl),
-            ("#!/usr/bin/lua5.4\n", SourceLanguage::Lua),
-            ("#!/usr/bin/env luajit\n", SourceLanguage::Lua),
-            ("#!/usr/bin/env ruby\n", SourceLanguage::Ruby),
-            ("#!/usr/bin/env php\n", SourceLanguage::Php),
-            ("<?php\necho 1;\n", SourceLanguage::Php),
-            ("#!/bin/bash\n", SourceLanguage::Bash),
+            ("#!/usr/bin/env dotnet fsi\n", language("fsharp")),
+            ("#!/usr/bin/env bb\n", language("clojure_orchard")),
+            ("#!/usr/bin/env scala\n", language("scala")),
+            ("#!/usr/bin/env kotlin\n", language("kotlin")),
+            ("#!/usr/bin/env java --source 21\n", language("java")),
+            ("#!/usr/bin/env ocaml\n", language("ocaml")),
+            ("#!/usr/bin/env runghc\n", language("haskell")),
+            ("#!/usr/bin/env starlark\n", language("starlark")),
+            ("#!/usr/bin/env swift\n", language("swift")),
+            ("#!/usr/bin/env dart\n", language("dart")),
+            ("#!/usr/bin/perl5.40\n", language("perl")),
+            ("#!/usr/bin/lua5.4\n", language("lua")),
+            ("#!/usr/bin/env luajit\n", language("lua")),
+            ("#!/usr/bin/env ruby\n", language("ruby")),
+            ("#!/usr/bin/env php\n", language("php")),
+            ("<?php\necho 1;\n", language("php")),
+            ("#!/bin/bash\n", language("bash")),
             (
                 "#!/usr/bin/env -S pwsh -NoProfile\n",
-                SourceLanguage::PowerShell,
+                language("powershell"),
             ),
-            ("#!/usr/bin/env Rscript --vanilla\n", SourceLanguage::R),
-            ("#!/usr/bin/env julia\n", SourceLanguage::Julia),
-            ("#!/usr/bin/env elixir\n", SourceLanguage::Elixir),
-            ("#!/usr/bin/env escript\n", SourceLanguage::Erlang),
-            ("#!/usr/bin/env octave-cli\n", SourceLanguage::Matlab),
-            ("#!/usr/bin/env nix-shell\n", SourceLanguage::Nix),
-            (
-                "\u{feff}<?xml version=\"1.0\"?><root/>",
-                SourceLanguage::Xml,
-            ),
-            ("%YAML 1.2\n---\nvalue: 1\n", SourceLanguage::Yaml),
+            ("#!/usr/bin/env Rscript --vanilla\n", language("r")),
+            ("#!/usr/bin/env julia\n", language("julia")),
+            ("#!/usr/bin/env elixir\n", language("elixir")),
+            ("#!/usr/bin/env escript\n", language("erlang")),
+            ("#!/usr/bin/env octave-cli\n", language("matlab")),
+            ("#!/usr/bin/env nix-shell\n", language("nix")),
+            ("\u{feff}<?xml version=\"1.0\"?><root/>", language("xml")),
+            ("%YAML 1.2\n---\nvalue: 1\n", language("yaml")),
         ] {
             assert_eq!(
                 detector.detect(Path::new("script"), source),
@@ -273,7 +275,7 @@ mod tests {
         let detector = LanguageDetector::bundled().unwrap();
         assert_eq!(
             detector.detect(Path::new("code.rs"), "#!/usr/bin/python3\n"),
-            Some(SourceLanguage::Rust)
+            Some(language("rust"))
         );
     }
 
@@ -281,29 +283,25 @@ mod tests {
     fn content_disambiguates_headers_and_preserves_case_conventions() {
         let detector = LanguageDetector::bundled().unwrap();
         for (filename, source, expected) in [
-            ("code.h", "int value;", SourceLanguage::C),
-            ("code.h", "class Value {};", SourceLanguage::Cpp),
-            ("code.h", "namespace sample {}", SourceLanguage::Cpp),
-            ("code.h", "std::string value;", SourceLanguage::Cpp),
-            (
-                "code.h",
-                "@interface Sample\n@end",
-                SourceLanguage::ObjectiveC,
-            ),
+            ("code.h", "int value;", language("c")),
+            ("code.h", "class Value {};", language("cpp")),
+            ("code.h", "namespace sample {}", language("cpp")),
+            ("code.h", "std::string value;", language("cpp")),
+            ("code.h", "@interface Sample\n@end", language("objc")),
             (
                 "code.h",
                 "/* Documentation */\n@interface Sample\n@end",
-                SourceLanguage::ObjectiveC,
+                language("objc"),
             ),
             (
                 "code.h",
                 "#import <Foundation/Foundation.h>\n@class Sample;",
-                SourceLanguage::ObjectiveC,
+                language("objc"),
             ),
-            ("code.H", "int value;", SourceLanguage::Cpp),
-            ("code.C", "int value;", SourceLanguage::Cpp),
-            ("code.c", "int value;", SourceLanguage::C),
-            ("CODE.RS", "", SourceLanguage::Rust),
+            ("code.H", "int value;", language("cpp")),
+            ("code.C", "int value;", language("cpp")),
+            ("code.c", "int value;", language("c")),
+            ("CODE.RS", "", language("rust")),
         ] {
             assert_eq!(
                 detector.detect(Path::new(filename), source),
@@ -320,43 +318,35 @@ mod tests {
             (
                 "sample.m",
                 "@implementation Sample\n@end\n",
-                SourceLanguage::ObjectiveC,
+                language("objc"),
             ),
             (
                 "sample.m",
                 "#import <Foundation/Foundation.h>\n",
-                SourceLanguage::ObjectiveC,
+                language("objc"),
             ),
             (
                 "sample.m",
                 "/* Documentation */\n@implementation Sample\n- (void)update {\n  x = 1;\n}\n@end\n",
-                SourceLanguage::ObjectiveC,
+                language("objc"),
             ),
             (
                 "sample.m",
                 "function y = twice(x)\ny = x * 2;\nend\n",
-                SourceLanguage::Matlab,
+                language("matlab"),
             ),
-            ("sample.m", "x = 1;\n", SourceLanguage::Matlab),
-            ("sample.m", "% Documentation\n", SourceLanguage::Matlab),
-            (
-                "sample.m",
-                "int main(void) { return 0; }",
-                SourceLanguage::ObjectiveC,
-            ),
-            ("sample.m", "", SourceLanguage::ObjectiveC),
+            ("sample.m", "x = 1;\n", language("matlab")),
+            ("sample.m", "% Documentation\n", language("matlab")),
+            ("sample.m", "int main(void) { return 0; }", language("objc")),
+            ("sample.m", "", language("objc")),
             (
                 "sample.c",
                 "#import <Foundation/Foundation.h>\n",
-                SourceLanguage::C,
+                language("c"),
             ),
-            ("sample.ml", "let x = 1", SourceLanguage::Ocaml),
-            (
-                "Makefile.am",
-                "bin_PROGRAMS = sample\n",
-                SourceLanguage::Make,
-            ),
-            ("CMakeLists.txt", "project(Sample)\n", SourceLanguage::CMake),
+            ("sample.ml", "let x = 1", language("ocaml")),
+            ("Makefile.am", "bin_PROGRAMS = sample\n", language("make")),
+            ("CMakeLists.txt", "project(Sample)\n", language("cmake")),
         ] {
             assert_eq!(
                 detector.detect(Path::new(filename), source),
@@ -393,7 +383,7 @@ mod tests {
         ] {
             assert_eq!(
                 detector.detect(Path::new(filename), source),
-                Some(SourceLanguage::Python)
+                Some(language("python"))
             );
         }
     }
@@ -414,11 +404,11 @@ mod tests {
         .unwrap();
         assert_eq!(
             detector.detect(Path::new("script.new"), ""),
-            Some(SourceLanguage::Python)
+            Some(language("python"))
         );
         assert_eq!(
             detector.detect(Path::new("script.ts"), ""),
-            Some(SourceLanguage::TypeScript)
+            Some(language("typescript"))
         );
         assert_eq!(detector.detect(Path::new("script.old"), ""), None);
         assert_eq!(detector.detect(Path::new("script.unbundled"), ""), None);
@@ -429,11 +419,11 @@ mod tests {
         let detector = LanguageDetector::bundled().unwrap();
         assert_eq!(
             detector.detect(Path::new("schema.rng"), ""),
-            Some(SourceLanguage::Xml)
+            Some(language("xml"))
         );
         assert_eq!(
             detector.detect(Path::new("module.hs-boot"), ""),
-            Some(SourceLanguage::Haskell)
+            Some(language("haskell"))
         );
         // The upstream XML package also describes DTD, which we do not bundle.
         assert_eq!(detector.detect(Path::new("schema.dtd"), ""), None);
@@ -458,15 +448,15 @@ mod tests {
         let detector = LanguageDetector::from_json(&json).unwrap();
         assert_eq!(
             detector.detect(Path::new("special.py"), ""),
-            Some(SourceLanguage::JavaScript)
+            Some(language("javascript"))
         );
         assert_eq!(
             detector.detect(Path::new("other.py"), ""),
-            Some(SourceLanguage::Python)
+            Some(language("python"))
         );
         assert_eq!(
             detector.detect(Path::new("notspecial.py"), ""),
-            Some(SourceLanguage::Python)
+            Some(language("python"))
         );
     }
 
@@ -479,15 +469,15 @@ mod tests {
         let detector = LanguageDetector::from_json(&json).unwrap();
         assert_eq!(
             detector.detect(Path::new("code.src"), "hello world"),
-            Some(SourceLanguage::JavaScript)
+            Some(language("javascript"))
         );
         assert_eq!(
             detector.detect(Path::new("code.src"), "hello"),
-            Some(SourceLanguage::Python)
+            Some(language("python"))
         );
         assert_eq!(
             detector.detect(Path::new("code.src"), "neither"),
-            Some(SourceLanguage::Python)
+            Some(language("python"))
         );
     }
 

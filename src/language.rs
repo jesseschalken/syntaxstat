@@ -1,179 +1,93 @@
 use tree_sitter::Language;
+use tree_sitter_language::LanguageFn;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SourceLanguage {
-    Rust,
-    Python,
-    JavaScript,
-    TypeScript,
-    Tsx,
-    Json,
-    C,
-    Cpp,
-    Go,
-    FSharp,
-    FSharpSignature,
-    CSharp,
-    Clojure,
-    Scala,
-    Kotlin,
-    Java,
-    Xml,
-    Yaml,
-    Toon,
-    Ocaml,
-    OcamlInterface,
-    Haskell,
-    Starlark,
-    Swift,
-    Dart,
-    Perl,
-    ObjectiveC,
-    CMake,
-    Make,
-    Lua,
-    Ruby,
-    Php,
-    Bash,
-    PowerShell,
-    Html,
-    Css,
-    Sql,
-    R,
-    Julia,
-    Elixir,
-    Erlang,
-    Zig,
-    Toml,
-    Dockerfile,
-    Fortran,
-    Matlab,
-    Hcl,
-    Terraform,
-    Nix,
-    Solidity,
-    Protobuf,
-}
+static LANGUAGES: &[(&str, LanguageFn)] = &[
+    ("rust", tree_sitter_rust::LANGUAGE),
+    ("python", tree_sitter_python::LANGUAGE),
+    ("javascript", tree_sitter_javascript::LANGUAGE),
+    ("typescript", tree_sitter_typescript::LANGUAGE_TYPESCRIPT),
+    ("tsx", tree_sitter_typescript::LANGUAGE_TSX),
+    ("json", tree_sitter_json::LANGUAGE),
+    ("c", tree_sitter_c::LANGUAGE),
+    ("cpp", tree_sitter_cpp::LANGUAGE),
+    ("go", tree_sitter_go::LANGUAGE),
+    ("fsharp", tree_sitter_fsharp::LANGUAGE_FSHARP),
+    ("fsharp_signature", tree_sitter_fsharp::LANGUAGE_SIGNATURE),
+    ("c-sharp", tree_sitter_c_sharp::LANGUAGE),
+    ("clojure_orchard", tree_sitter_clojure_orchard::LANGUAGE),
+    ("scala", tree_sitter_scala::LANGUAGE),
+    ("kotlin", tree_sitter_kotlin_ng::LANGUAGE),
+    ("java", tree_sitter_java::LANGUAGE),
+    ("xml", tree_sitter_xml::LANGUAGE_XML),
+    ("yaml", tree_sitter_yaml::LANGUAGE),
+    ("toon", tree_sitter_toon::LANGUAGE),
+    ("ocaml", tree_sitter_ocaml::LANGUAGE_OCAML),
+    (
+        "ocaml_interface",
+        tree_sitter_ocaml::LANGUAGE_OCAML_INTERFACE,
+    ),
+    ("haskell", tree_sitter_haskell::LANGUAGE),
+    ("starlark", tree_sitter_starlark::LANGUAGE),
+    ("swift", tree_sitter_swift::LANGUAGE),
+    ("dart", tree_sitter_dart::LANGUAGE),
+    ("perl", tree_sitter_perl::LANGUAGE),
+    ("objc", tree_sitter_objc::LANGUAGE),
+    ("cmake", tree_sitter_cmake::LANGUAGE),
+    ("make", tree_sitter_make::LANGUAGE),
+    ("lua", tree_sitter_lua::LANGUAGE),
+    ("ruby", tree_sitter_ruby::LANGUAGE),
+    ("php", tree_sitter_php::LANGUAGE_PHP),
+    ("bash", tree_sitter_bash::LANGUAGE),
+    ("powershell", tree_sitter_powershell::LANGUAGE),
+    ("html", tree_sitter_html::LANGUAGE),
+    ("css", tree_sitter_css::LANGUAGE),
+    ("sql", tree_sitter_sequel::LANGUAGE),
+    ("r", tree_sitter_r::LANGUAGE),
+    ("julia", tree_sitter_julia::LANGUAGE),
+    ("elixir", tree_sitter_elixir::LANGUAGE),
+    ("erlang", tree_sitter_erlang::LANGUAGE),
+    ("zig", tree_sitter_zig::LANGUAGE),
+    ("toml", tree_sitter_toml_ng::LANGUAGE),
+    (
+        "dockerfile_orchard",
+        tree_sitter_dockerfile_orchard::LANGUAGE,
+    ),
+    ("fortran", tree_sitter_fortran::LANGUAGE),
+    ("matlab", tree_sitter_matlab::LANGUAGE),
+    ("hcl", tree_sitter_hcl::LANGUAGE),
+    ("terraform", tree_sitter_hcl::LANGUAGE),
+    ("nix", tree_sitter_nix::LANGUAGE),
+    ("solidity", tree_sitter_solidity::LANGUAGE),
+    ("proto", tree_sitter_proto::LANGUAGE),
+];
 
-impl SourceLanguage {
-    pub fn from_name(name: &str) -> Result<Self, String> {
-        match name.to_ascii_lowercase().as_str() {
-            "rust" | "rs" => Ok(Self::Rust),
-            "python" | "py" => Ok(Self::Python),
-            "javascript" | "js" | "jsx" => Ok(Self::JavaScript),
-            "typescript" | "ts" => Ok(Self::TypeScript),
-            "tsx" => Ok(Self::Tsx),
-            "json" => Ok(Self::Json),
-            "c" => Ok(Self::C),
-            "cpp" | "c++" => Ok(Self::Cpp),
-            "go" => Ok(Self::Go),
-            "fsharp" | "f#" | "f-sharp" => Ok(Self::FSharp),
-            "fsharp-signature" | "fsharp_signature" | "fsi" => Ok(Self::FSharpSignature),
-            "csharp" | "c#" | "c-sharp" | "cs" => Ok(Self::CSharp),
-            "clojure" | "clojure_orchard" | "clj" => Ok(Self::Clojure),
-            "scala" => Ok(Self::Scala),
-            "kotlin" | "kt" => Ok(Self::Kotlin),
-            "java" => Ok(Self::Java),
-            "xml" => Ok(Self::Xml),
-            "yaml" | "yml" => Ok(Self::Yaml),
-            "toon" => Ok(Self::Toon),
-            "ocaml" | "ml" => Ok(Self::Ocaml),
-            "ocaml-interface" | "ocaml_interface" | "mli" => Ok(Self::OcamlInterface),
-            "haskell" | "hs" => Ok(Self::Haskell),
-            "starlark" | "bzl" => Ok(Self::Starlark),
-            "swift" => Ok(Self::Swift),
-            "dart" => Ok(Self::Dart),
-            "perl" | "pl" => Ok(Self::Perl),
-            "objc" | "objective-c" | "objective_c" => Ok(Self::ObjectiveC),
-            "cmake" => Ok(Self::CMake),
-            "make" | "makefile" => Ok(Self::Make),
-            "lua" => Ok(Self::Lua),
-            "ruby" | "rb" => Ok(Self::Ruby),
-            "php" => Ok(Self::Php),
-            "bash" | "shell" | "sh" => Ok(Self::Bash),
-            "powershell" | "pwsh" | "ps1" => Ok(Self::PowerShell),
-            "html" | "htm" => Ok(Self::Html),
-            "css" => Ok(Self::Css),
-            "sql" | "sequel" => Ok(Self::Sql),
-            "r" | "rscript" => Ok(Self::R),
-            "julia" | "jl" => Ok(Self::Julia),
-            "elixir" | "ex" => Ok(Self::Elixir),
-            "erlang" | "erl" => Ok(Self::Erlang),
-            "zig" => Ok(Self::Zig),
-            "toml" => Ok(Self::Toml),
-            "dockerfile" | "dockerfile_orchard" | "containerfile" => Ok(Self::Dockerfile),
-            "fortran" => Ok(Self::Fortran),
-            "matlab" | "octave" => Ok(Self::Matlab),
-            "hcl" => Ok(Self::Hcl),
-            "terraform" | "tf" => Ok(Self::Terraform),
-            "nix" => Ok(Self::Nix),
-            "solidity" | "sol" => Ok(Self::Solidity),
-            "proto" | "protobuf" => Ok(Self::Protobuf),
-            _ => Err(format!("unsupported language '{name}'")),
-        }
-    }
-
-    pub fn grammar(self) -> Language {
-        match self {
-            Self::Rust => tree_sitter_rust::LANGUAGE.into(),
-            Self::Python => tree_sitter_python::LANGUAGE.into(),
-            Self::JavaScript => tree_sitter_javascript::LANGUAGE.into(),
-            Self::TypeScript => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
-            Self::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
-            Self::Json => tree_sitter_json::LANGUAGE.into(),
-            Self::C => tree_sitter_c::LANGUAGE.into(),
-            Self::Cpp => tree_sitter_cpp::LANGUAGE.into(),
-            Self::Go => tree_sitter_go::LANGUAGE.into(),
-            Self::FSharp => tree_sitter_fsharp::LANGUAGE_FSHARP.into(),
-            Self::FSharpSignature => tree_sitter_fsharp::LANGUAGE_SIGNATURE.into(),
-            Self::CSharp => tree_sitter_c_sharp::LANGUAGE.into(),
-            Self::Clojure => tree_sitter_clojure_orchard::LANGUAGE.into(),
-            Self::Scala => tree_sitter_scala::LANGUAGE.into(),
-            Self::Kotlin => tree_sitter_kotlin_ng::LANGUAGE.into(),
-            Self::Java => tree_sitter_java::LANGUAGE.into(),
-            Self::Xml => tree_sitter_xml::LANGUAGE_XML.into(),
-            Self::Yaml => tree_sitter_yaml::LANGUAGE.into(),
-            Self::Toon => tree_sitter_toon::LANGUAGE.into(),
-            Self::Ocaml => tree_sitter_ocaml::LANGUAGE_OCAML.into(),
-            Self::OcamlInterface => tree_sitter_ocaml::LANGUAGE_OCAML_INTERFACE.into(),
-            Self::Haskell => tree_sitter_haskell::LANGUAGE.into(),
-            Self::Starlark => tree_sitter_starlark::LANGUAGE.into(),
-            Self::Swift => tree_sitter_swift::LANGUAGE.into(),
-            Self::Dart => tree_sitter_dart::LANGUAGE.into(),
-            Self::Perl => tree_sitter_perl::LANGUAGE.into(),
-            Self::ObjectiveC => tree_sitter_objc::LANGUAGE.into(),
-            Self::CMake => tree_sitter_cmake::LANGUAGE.into(),
-            Self::Make => tree_sitter_make::LANGUAGE.into(),
-            Self::Lua => tree_sitter_lua::LANGUAGE.into(),
-            Self::Ruby => tree_sitter_ruby::LANGUAGE.into(),
-            Self::Php => tree_sitter_php::LANGUAGE_PHP.into(),
-            Self::Bash => tree_sitter_bash::LANGUAGE.into(),
-            Self::PowerShell => tree_sitter_powershell::LANGUAGE.into(),
-            Self::Html => tree_sitter_html::LANGUAGE.into(),
-            Self::Css => tree_sitter_css::LANGUAGE.into(),
-            Self::Sql => tree_sitter_sequel::LANGUAGE.into(),
-            Self::R => tree_sitter_r::LANGUAGE.into(),
-            Self::Julia => tree_sitter_julia::LANGUAGE.into(),
-            Self::Elixir => tree_sitter_elixir::LANGUAGE.into(),
-            Self::Erlang => tree_sitter_erlang::LANGUAGE.into(),
-            Self::Zig => tree_sitter_zig::LANGUAGE.into(),
-            Self::Toml => tree_sitter_toml_ng::LANGUAGE.into(),
-            Self::Dockerfile => tree_sitter_dockerfile_orchard::LANGUAGE.into(),
-            Self::Fortran => tree_sitter_fortran::LANGUAGE.into(),
-            Self::Matlab => tree_sitter_matlab::LANGUAGE.into(),
-            Self::Hcl | Self::Terraform => tree_sitter_hcl::LANGUAGE.into(),
-            Self::Nix => tree_sitter_nix::LANGUAGE.into(),
-            Self::Solidity => tree_sitter_solidity::LANGUAGE.into(),
-            Self::Protobuf => tree_sitter_proto::LANGUAGE.into(),
-        }
-    }
+pub fn from_name(name: &str) -> Result<Language, String> {
+    LANGUAGES
+        .iter()
+        .find(|(grammar, _)| *grammar == name)
+        .map(|(_, grammar)| (*grammar).into())
+        .ok_or_else(|| format!("unsupported language '{name}'"))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::SourceLanguage;
+    use super::{LANGUAGES, from_name};
     use crate::detection::LanguageDetector;
     use std::path::Path;
+
+    fn language(name: &str) -> tree_sitter::Language {
+        from_name(name).unwrap()
+    }
+
+    #[test]
+    fn grammar_names_are_unique_and_shared_parsers_are_supported() {
+        for (index, (name, _)) in LANGUAGES.iter().enumerate() {
+            assert!(LANGUAGES[..index].iter().all(|(other, _)| other != name));
+            assert!(from_name(name).is_ok(), "{name}");
+        }
+        assert_eq!(language("hcl"), language("terraform"));
+        assert!(from_name("csharp").is_err());
+    }
     use tree_sitter::Parser;
 
     #[test]
@@ -301,7 +215,7 @@ mod tests {
         ] {
             let language = detector.detect(Path::new(filename), source).unwrap();
             let mut parser = Parser::new();
-            parser.set_language(&language.grammar()).unwrap();
+            parser.set_language(&language).unwrap();
             let tree = parser.parse(source, None).unwrap();
             assert!(
                 !tree.root_node().has_error(),
@@ -315,11 +229,11 @@ mod tests {
     fn detects_language_variants_and_build_filenames() {
         let detector = LanguageDetector::bundled().unwrap();
         for (language, filenames) in [
-            (SourceLanguage::FSharp, &["code.fs", "script.fsx"][..]),
-            (SourceLanguage::FSharpSignature, &["code.fsi"][..]),
-            (SourceLanguage::CSharp, &["code.cs", "script.csx"][..]),
+            (language("fsharp"), &["code.fs", "script.fsx"][..]),
+            (language("fsharp_signature"), &["code.fsi"][..]),
+            (language("c-sharp"), &["code.cs", "script.csx"][..]),
             (
-                SourceLanguage::Clojure,
+                language("clojure_orchard"),
                 &[
                     "code.clj",
                     "code.cljs",
@@ -329,13 +243,13 @@ mod tests {
                 ][..],
             ),
             (
-                SourceLanguage::Scala,
+                language("scala"),
                 &["code.scala", "script.sc", "build.sbt"][..],
             ),
-            (SourceLanguage::Kotlin, &["code.kt", "build.gradle.kts"][..]),
-            (SourceLanguage::Java, &["code.java"][..]),
+            (language("kotlin"), &["code.kt", "build.gradle.kts"][..]),
+            (language("java"), &["code.java"][..]),
             (
-                SourceLanguage::Xml,
+                language("xml"),
                 &[
                     "data.xml",
                     "schema.xsd",
@@ -353,15 +267,15 @@ mod tests {
                 ][..],
             ),
             (
-                SourceLanguage::Yaml,
+                language("yaml"),
                 &["data.yaml", "data.yml", "DATA.YAML"][..],
             ),
-            (SourceLanguage::Toon, &["data.toon"][..]),
-            (SourceLanguage::Ocaml, &["code.ml"][..]),
-            (SourceLanguage::OcamlInterface, &["code.mli"][..]),
-            (SourceLanguage::Haskell, &["code.hs"][..]),
+            (language("toon"), &["data.toon"][..]),
+            (language("ocaml"), &["code.ml"][..]),
+            (language("ocaml_interface"), &["code.mli"][..]),
+            (language("haskell"), &["code.hs"][..]),
             (
-                SourceLanguage::Starlark,
+                language("starlark"),
                 &[
                     "defs.bzl",
                     "code.star",
@@ -373,19 +287,19 @@ mod tests {
                     "REPO.bazel",
                 ][..],
             ),
-            (SourceLanguage::Swift, &["app.swift", "Package.swift"][..]),
-            (SourceLanguage::Dart, &["app.dart"][..]),
+            (language("swift"), &["app.swift", "Package.swift"][..]),
+            (language("dart"), &["app.dart"][..]),
             (
-                SourceLanguage::Perl,
+                language("perl"),
                 &["app.pl", "Module.pm", "test.t", "app.psgi"][..],
             ),
-            (SourceLanguage::ObjectiveC, &["app.objc"][..]),
+            (language("objc"), &["app.objc"][..]),
             (
-                SourceLanguage::CMake,
+                language("cmake"),
                 &["CMakeLists.txt", "FindLib.cmake", "config.cmake.in"][..],
             ),
             (
-                SourceLanguage::Make,
+                language("make"),
                 &[
                     "Makefile",
                     "makefile",
@@ -396,9 +310,9 @@ mod tests {
                     "Makefile.in",
                 ][..],
             ),
-            (SourceLanguage::Lua, &["app.lua"][..]),
+            (language("lua"), &["app.lua"][..]),
             (
-                SourceLanguage::Ruby,
+                language("ruby"),
                 &[
                     "app.rb",
                     "rules.rake",
@@ -410,114 +324,54 @@ mod tests {
                     "Brewfile",
                 ][..],
             ),
+            (language("php"), &["app.php", "app.php8", "view.phtml"][..]),
             (
-                SourceLanguage::Php,
-                &["app.php", "app.php8", "view.phtml"][..],
-            ),
-            (
-                SourceLanguage::Bash,
+                language("bash"),
                 &["app.sh", "app.bash", ".bashrc", ".bash_profile", ".profile"][..],
             ),
             (
-                SourceLanguage::PowerShell,
+                language("powershell"),
                 &["app.ps1", "Module.psm1", "Module.psd1"][..],
             ),
             (
-                SourceLanguage::Html,
+                language("html"),
                 &["page.html", "page.htm", "page.xhtml"][..],
             ),
-            (SourceLanguage::Css, &["style.css"][..]),
-            (SourceLanguage::Sql, &["query.sql"][..]),
-            (SourceLanguage::R, &["app.R", "app.r"][..]),
-            (SourceLanguage::Julia, &["app.jl"][..]),
-            (SourceLanguage::Elixir, &["app.ex", "mix.exs"][..]),
+            (language("css"), &["style.css"][..]),
+            (language("sql"), &["query.sql"][..]),
+            (language("r"), &["app.R", "app.r"][..]),
+            (language("julia"), &["app.jl"][..]),
+            (language("elixir"), &["app.ex", "mix.exs"][..]),
             (
-                SourceLanguage::Erlang,
+                language("erlang"),
                 &["app.erl", "app.hrl", "app.escript"][..],
             ),
-            (SourceLanguage::Zig, &["app.zig"][..]),
-            (SourceLanguage::Toml, &["Cargo.toml"][..]),
+            (language("zig"), &["app.zig"][..]),
+            (language("toml"), &["Cargo.toml"][..]),
             (
-                SourceLanguage::Dockerfile,
+                language("dockerfile_orchard"),
                 &["Dockerfile", "Containerfile", "build.dockerfile"][..],
             ),
             (
-                SourceLanguage::Fortran,
+                language("fortran"),
                 &[
                     "app.f", "app.for", "app.ftn", "app.f77", "app.f90", "app.F90", "app.f95",
                     "app.f03", "app.f08", "app.f18",
                 ][..],
             ),
-            (SourceLanguage::Hcl, &["service.hcl"][..]),
-            (SourceLanguage::Terraform, &["main.tf", "vars.tfvars"][..]),
-            (SourceLanguage::Nix, &["default.nix"][..]),
-            (SourceLanguage::Solidity, &["app.sol"][..]),
-            (SourceLanguage::Protobuf, &["app.proto"][..]),
+            (language("hcl"), &["service.hcl"][..]),
+            (language("terraform"), &["main.tf", "vars.tfvars"][..]),
+            (language("nix"), &["default.nix"][..]),
+            (language("solidity"), &["app.sol"][..]),
+            (language("proto"), &["app.proto"][..]),
         ] {
             for filename in filenames {
                 assert_eq!(
                     detector.detect(&Path::new("directory").join(filename), ""),
-                    Some(language),
+                    Some(language.clone()),
                     "{filename}"
                 );
             }
-        }
-    }
-
-    #[test]
-    fn accepts_language_names_and_aliases() {
-        for (name, language) in [
-            ("F#", SourceLanguage::FSharp),
-            ("fsharp", SourceLanguage::FSharp),
-            ("fsharp-signature", SourceLanguage::FSharpSignature),
-            ("C#", SourceLanguage::CSharp),
-            ("csharp", SourceLanguage::CSharp),
-            ("Clojure", SourceLanguage::Clojure),
-            ("Scala", SourceLanguage::Scala),
-            ("Kotlin", SourceLanguage::Kotlin),
-            ("Java", SourceLanguage::Java),
-            ("XML", SourceLanguage::Xml),
-            ("JSON", SourceLanguage::Json),
-            ("Yaml", SourceLanguage::Yaml),
-            ("yml", SourceLanguage::Yaml),
-            ("TOON", SourceLanguage::Toon),
-            ("Ocaml", SourceLanguage::Ocaml),
-            ("ocaml-interface", SourceLanguage::OcamlInterface),
-            ("Haskell", SourceLanguage::Haskell),
-            ("Starlark", SourceLanguage::Starlark),
-            ("Swift", SourceLanguage::Swift),
-            ("Dart", SourceLanguage::Dart),
-            ("Perl", SourceLanguage::Perl),
-            ("Objective-C", SourceLanguage::ObjectiveC),
-            ("objc", SourceLanguage::ObjectiveC),
-            ("CMake", SourceLanguage::CMake),
-            ("Makefile", SourceLanguage::Make),
-            ("Lua", SourceLanguage::Lua),
-            ("Ruby", SourceLanguage::Ruby),
-            ("PHP", SourceLanguage::Php),
-            ("shell", SourceLanguage::Bash),
-            ("Bash", SourceLanguage::Bash),
-            ("PowerShell", SourceLanguage::PowerShell),
-            ("pwsh", SourceLanguage::PowerShell),
-            ("HTML", SourceLanguage::Html),
-            ("CSS", SourceLanguage::Css),
-            ("SQL", SourceLanguage::Sql),
-            ("R", SourceLanguage::R),
-            ("Julia", SourceLanguage::Julia),
-            ("Elixir", SourceLanguage::Elixir),
-            ("Erlang", SourceLanguage::Erlang),
-            ("Zig", SourceLanguage::Zig),
-            ("TOML", SourceLanguage::Toml),
-            ("Dockerfile", SourceLanguage::Dockerfile),
-            ("Fortran", SourceLanguage::Fortran),
-            ("MATLAB", SourceLanguage::Matlab),
-            ("HCL", SourceLanguage::Hcl),
-            ("Terraform", SourceLanguage::Terraform),
-            ("Nix", SourceLanguage::Nix),
-            ("Solidity", SourceLanguage::Solidity),
-            ("Protobuf", SourceLanguage::Protobuf),
-        ] {
-            assert_eq!(SourceLanguage::from_name(name).unwrap(), language);
         }
     }
 }

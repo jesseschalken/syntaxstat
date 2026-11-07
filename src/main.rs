@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use detection::LanguageDetector;
-use language::SourceLanguage;
-use tree_sitter::Parser;
+
+use tree_sitter::{Language, Parser};
 
 const USAGE: &str = "usage: astsizediff [--] BEFORE AFTER
        astsizediff [--] PATH OLD_FILE OLD_HEX OLD_MODE NEW_FILE NEW_HEX NEW_MODE [NEW_PATH RENAME_INFO]";
@@ -81,13 +81,13 @@ fn read_source(path: &Path) -> Result<Option<String>, String> {
     Ok(Some(source))
 }
 
-fn count_nodes(source: Option<&str>, language: SourceLanguage) -> Result<usize, String> {
+fn count_nodes(source: Option<&str>, language: &Language) -> Result<usize, String> {
     let Some(source) = source else {
         return Ok(0);
     };
     let mut parser = Parser::new();
     parser
-        .set_language(&language.grammar())
+        .set_language(language)
         .map_err(|error| format!("cannot load grammar: {error}"))?;
     let tree = parser.parse(source, None).ok_or("could not parse source")?;
 
@@ -147,11 +147,11 @@ fn compare_sources(
 ) -> Result<Option<i128>, String> {
     let before_language = detector.detect(before_name, before_source.unwrap_or_default());
     let after_language = detector.detect(after_name, after_source.unwrap_or_default());
-    let Some(before_language) = before_language.or(after_language) else {
+    let Some(before_language) = before_language.or_else(|| after_language.clone()) else {
         return Ok(None);
     };
-    let after_language = after_language.unwrap_or(before_language);
-    let before = count_nodes(before_source, before_language)
+    let after_language = after_language.as_ref().unwrap_or(&before_language);
+    let before = count_nodes(before_source, &before_language)
         .map_err(|error| format!("'{}': {error}", before_name.display()))?;
     let after = count_nodes(after_source, after_language)
         .map_err(|error| format!("'{}': {error}", after_name.display()))?;
