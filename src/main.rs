@@ -174,11 +174,11 @@ fn compare(comparison: Comparison) -> Result<String, String> {
         &comparison.after_name,
         before_source.as_deref(),
         after_source.as_deref(),
-    )?.ok_or_else(|| format!(
-        "unsupported file type for '{}'; no language metadata matched the filename or first line",
-        comparison.before_name.display()
-    ))?;
-    Ok(format!("{delta:+}\n"))
+    )?;
+    Ok(match delta {
+        Some(delta) => format!("{delta:+}\n"),
+        None => "~unsupported file type~\n".into(),
+    })
 }
 
 fn run() -> Result<(), String> {

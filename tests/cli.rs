@@ -651,13 +651,31 @@ fn malformed_source_is_counted_using_tree_sitter_recovery() {
 }
 
 #[test]
-fn reports_errors_on_stderr_without_a_partial_delta() {
+fn unsupported_file_types_are_reported_successfully() {
     let files = Files::new(b"[1]", b"[1,2]", "unknown");
-    let output = run([&files.before, &files.after]);
-    assert_eq!(output.status.code(), Some(2));
-    assert!(output.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("unsupported file type"));
+    for (before, after) in [
+        (files.before.as_path(), files.after.as_path()),
+        (Path::new("/dev/null"), files.after.as_path()),
+        (files.before.as_path(), Path::new("/dev/null")),
+    ] {
+        assert_output(run([before, after]), "~unsupported file type~\n");
+    }
+    assert_output(
+        run([
+            OsStr::new("readme.md"),
+            files.before.as_os_str(),
+            OsStr::new("abc"),
+            OsStr::new("100644"),
+            files.after.as_os_str(),
+            OsStr::new("def"),
+            OsStr::new("100644"),
+        ]),
+        "~unsupported file type~\n",
+    );
+}
 
+#[test]
+fn reports_errors_on_stderr_without_a_partial_delta() {
     let files = Files::new(b"[1]", &[0xff], "json");
     let output = run([&files.before, &files.after]);
     assert_eq!(output.status.code(), Some(2));
@@ -753,7 +771,7 @@ fn works_as_an_actual_git_diff_driver() {
     git(root, &["init", "--quiet"]);
     fs::write(
         root.join(".gitattributes"),
-        "*.json diff=ast-count\nscript diff=ast-count\n",
+        "*.json diff=ast-count\nscript diff=ast-count\na-unsupported.md diff=ast-count\n",
     )
     .unwrap();
     // Git interprets driver commands through a shell, so quote paths with spaces.
@@ -771,6 +789,8 @@ fn works_as_an_actual_git_diff_driver() {
     fs::write(&file, "[1]").unwrap();
     let script = root.join("script");
     fs::write(&script, "#!/usr/bin/env python3\nx = 1\n").unwrap();
+    let unsupported = root.join("a-unsupported.md");
+    fs::write(&unsupported, "Before\n").unwrap();
     git(root, &["add", "."]);
     git(
         root,
@@ -791,6 +811,22 @@ fn works_as_an_actual_git_diff_driver() {
     assert_output(git(root, &["diff", "--ext-diff", "--", "script"]), "+5\n");
 
     fs::write(&file, "[1,2]").unwrap();
+    fs::write(&unsupported, "After\n").unwrap();
+    assert_output(
+        git(
+            root,
+            &[
+                "-c",
+                "diff.ast-count.trustExitCode=true",
+                "diff",
+                "--ext-diff",
+                "--",
+                "a-unsupported.md",
+                "data with spaces.json",
+            ],
+        ),
+        "~unsupported file type~\n+2\n",
+    );
     assert_output(
         git(root, &["diff", "--ext-diff", "--", "data with spaces.json"]),
         "+2\n",

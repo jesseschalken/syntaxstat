@@ -143,6 +143,8 @@ git-ast-count deleted.rs /dev/null
 The binary accepts input paths or Git's external diff arguments, with no command
 flags. Use `--` before filenames starting with a dash.
 If only one side can be identified, its grammar is used for both.
+If neither side can be identified, it prints `~unsupported file type~` to
+stdout and exits with 0, so Git continues processing the remaining files.
 
 ## Use with git difftool
 
@@ -267,8 +269,10 @@ error, with no partial report. Successful directory comparisons exit with 0.
 | `proto` (Protocol Buffers) | `.proto` |
 
 Extensions are case insensitive except `.C` and `.H`, which select C++.
-Files without a supported filename or matching first-line rule produce an
-error; apply attributes only to supported files or extend the detection metadata.
+Files without a supported filename or matching first-line rule print
+`~unsupported file type~` in single-file mode or appear as skipped in directory
+reports. Both cases exit successfully. Extend the detection metadata to add
+filename conventions for a bundled grammar.
 
 F# signatures and OCaml interfaces select their dedicated grammar automatically.
 Starlark uses its own grammar, including for `BUILD.bazel`,
