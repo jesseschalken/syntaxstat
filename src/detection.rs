@@ -300,21 +300,6 @@ mod tests {
                 "#import <Foundation/Foundation.h>\n@class Sample;",
                 SourceLanguage::ObjectiveC,
             ),
-            (
-                "code.h",
-                "@interface Sample\n@end\nnamespace detail {}",
-                SourceLanguage::ObjectiveCpp,
-            ),
-            (
-                "code.h",
-                "template<class T> class Box {};\n@interface Sample\n@end",
-                SourceLanguage::ObjectiveCpp,
-            ),
-            (
-                "code.h",
-                "class Box {};\n@interface Sample\n@end",
-                SourceLanguage::ObjectiveCpp,
-            ),
             ("code.H", "int value;", SourceLanguage::Cpp),
             ("code.C", "int value;", SourceLanguage::Cpp),
             ("code.c", "int value;", SourceLanguage::C),
@@ -360,7 +345,6 @@ mod tests {
                 SourceLanguage::ObjectiveC,
             ),
             ("sample.m", "", SourceLanguage::ObjectiveC),
-            ("sample.mm", "int x = 1;", SourceLanguage::ObjectiveCpp),
             (
                 "sample.c",
                 "#import <Foundation/Foundation.h>\n",

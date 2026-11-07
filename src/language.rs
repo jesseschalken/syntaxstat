@@ -29,7 +29,6 @@ pub enum SourceLanguage {
     Dart,
     Perl,
     ObjectiveC,
-    ObjectiveCpp,
     CMake,
     Make,
     Lua,
@@ -86,9 +85,6 @@ impl SourceLanguage {
             "dart" => Ok(Self::Dart),
             "perl" | "pl" => Ok(Self::Perl),
             "objc" | "objective-c" | "objective_c" => Ok(Self::ObjectiveC),
-            "objcpp" | "objective-c++" | "objective-cpp" | "objective_cpp" => {
-                Ok(Self::ObjectiveCpp)
-            }
             "cmake" => Ok(Self::CMake),
             "make" | "makefile" => Ok(Self::Make),
             "lua" => Ok(Self::Lua),
@@ -146,7 +142,6 @@ impl SourceLanguage {
             Self::Dart => tree_sitter_dart::LANGUAGE.into(),
             Self::Perl => tree_sitter_perl::LANGUAGE.into(),
             Self::ObjectiveC => tree_sitter_objc::LANGUAGE.into(),
-            Self::ObjectiveCpp => tree_sitter_objcpp::LANGUAGE.into(),
             Self::CMake => tree_sitter_cmake::LANGUAGE.into(),
             Self::Make => tree_sitter_make::LANGUAGE.into(),
             Self::Lua => tree_sitter_lua::LANGUAGE.into(),
@@ -245,10 +240,6 @@ mod tests {
             (
                 "sample.m",
                 "@interface Sample\n- (int)twice:(int)x;\n@end\n",
-            ),
-            (
-                "sample.mm",
-                "#import <Foundation/Foundation.h>\n#include <vector>\n@implementation Sample\n- (int)size { std::vector<int> xs = {1, 2}; return (int)xs.size(); }\n@end\n",
             ),
             (
                 "CMakeLists.txt",
@@ -389,7 +380,6 @@ mod tests {
                 &["app.pl", "Module.pm", "test.t", "app.psgi"][..],
             ),
             (SourceLanguage::ObjectiveC, &["app.objc"][..]),
-            (SourceLanguage::ObjectiveCpp, &["app.mm"][..]),
             (
                 SourceLanguage::CMake,
                 &["CMakeLists.txt", "FindLib.cmake", "config.cmake.in"][..],
@@ -500,8 +490,6 @@ mod tests {
             ("Perl", SourceLanguage::Perl),
             ("Objective-C", SourceLanguage::ObjectiveC),
             ("objc", SourceLanguage::ObjectiveC),
-            ("Objective-C++", SourceLanguage::ObjectiveCpp),
-            ("objcpp", SourceLanguage::ObjectiveCpp),
             ("CMake", SourceLanguage::CMake),
             ("Makefile", SourceLanguage::Make),
             ("Lua", SourceLanguage::Lua),

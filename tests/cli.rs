@@ -195,11 +195,6 @@ fn comment_edits_do_not_change_counts() {
             "// Leading\n/** Docs */\n@interface Sample\n@end // Trailing\n",
         ),
         (
-            "mm",
-            "@interface Sample\n@end\nnamespace detail {}\n",
-            "// Leading\n/* Block */\n@interface Sample\n@end\nnamespace detail {} // Trailing\n",
-        ),
-        (
             "cmake",
             "set(X 1)\n",
             "# Leading\n#[=[ Block ]=]\nset(X 1) # Trailing\n",
@@ -338,7 +333,6 @@ fn comment_only_files_count_like_empty_files() {
         ),
         ("pl", "# Comment\n=head1 Docs\n\nDocumentation.\n\n=cut\n"),
         ("objc", "// Comment\n/* Block */\n"),
-        ("mm", "// Comment\n/* Block */\n"),
         ("cmake", "# Comment\n#[=[ Block ]=]\n"),
         ("mk", "# Comment\n"),
         ("lua", "-- Comment\n--[=[ Block ]=]\n"),
@@ -426,11 +420,6 @@ fn new_languages_report_increases_and_decreases() {
             "m",
             "@interface Sample\n@end\n",
             "@interface Sample\n- (int)value;\n@end\n",
-        ),
-        (
-            "mm",
-            "namespace detail {}\n@interface Sample\n@end\n",
-            "namespace detail { int x = 1; }\n@interface Sample\n- (int)value;\n@end\n",
         ),
         ("cmake", "set(X 1)\n", "set(X 1)\nset(Y 2)\n"),
         ("mk", "X = 1\n", "X = 1\nY = 2\n"),
@@ -670,6 +659,19 @@ fn unsupported_file_types_are_reported_successfully() {
             OsStr::new("def"),
             OsStr::new("100644"),
         ]),
+        "~unsupported file type~\n",
+    );
+}
+
+#[test]
+fn objective_cpp_files_are_reported_as_unsupported() {
+    let files = Files::new(
+        b"@interface Sample\n@end\n",
+        b"#import <Foundation/Foundation.h>\nnamespace detail {}\n@interface Sample\n@end\n",
+        "mm",
+    );
+    assert_output(
+        run([&files.before, &files.after]),
         "~unsupported file type~\n",
     );
 }

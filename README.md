@@ -77,7 +77,6 @@ WORKSPACE diff=ast-count
 *.pl diff=ast-count
 *.pm diff=ast-count
 *.m diff=ast-count
-*.mm diff=ast-count
 *.cmake diff=ast-count
 CMakeLists.txt diff=ast-count
 *.mk diff=ast-count
@@ -242,7 +241,6 @@ error, with no partial report. Successful directory comparisons exit with 0.
 | `dart` | `.dart` |
 | `perl` | `.pl`, `.pm`, `.t`, `.psgi` |
 | `objc` (Objective-C) | `.m`, `.h`, `.objc`; content distinguishes shared extensions |
-| `objcpp` (Objective-C++) | `.mm`; `.h` with both Objective-C and C++ hints |
 | `cmake` | `.cmake`, `.cmake.in`; `CMakeLists.txt` |
 | `make` (Makefile) | `.mk`, `.mak`, `.dsp`; `Makefile`, `makefile`, `MAKEFILE`, `GNUmakefile`, `Makefile.am`, `Makefile.in` |
 | `lua` | `.lua` |
@@ -277,13 +275,6 @@ filename conventions for a bundled grammar.
 F# signatures and OCaml interfaces select their dedicated grammar automatically.
 Starlark uses its own grammar, including for `BUILD.bazel`,
 `WORKSPACE.bazel`, and `MODULE.bazel`.
-
-Objective-C++ uses a dedicated grammar that handles mixed Objective-C and C++,
-including message sends, templates, and namespaces. Its pinned MIT-licensed
-sources and local Rust bindings live in
-[`vendor/tree-sitter-objcpp`](vendor/tree-sitter-objcpp/README.md). The generated
-C parser is stored compressed and unpacked during compilation. Building it
-requires only the same Rust and C/C++ toolchain used by the other grammars.
 
 PHP includes its PHP/HTML grammar; shell scripts use the Bash grammar. SQL uses
 the `tree-sitter-sequel` grammar, and Terraform files use the HCL parser.
@@ -340,11 +331,10 @@ customizable through `OVERRIDES` in `src/detection_rules.rs`. Arbitrary source t
 matching filename or first line is not classified.
 
 Shared `.h` headers also select Objective-C for `@interface`, `@protocol`,
-`@class`, or `#import` hints, and Objective-C++ when Objective-C and C++ hints
-occur together. `.m` defaults to Objective-C; MATLAB function/class definitions,
+`@class`, or `#import` hints. `.m` defaults to Objective-C; MATLAB function/class definitions,
 percent comments, assignments, and common script forms select MATLAB instead.
 These rules are heuristics and can be customized in `src/detection_rules.rs`.
-The `.mm` extension always selects Objective-C++. Whole build filenames such as
+Objective-C++ (`.mm`) is unsupported. Whole build filenames such as
 `CMakeLists.txt`, `Makefile`, and `Gemfile` work in nested directories too.
 
 When used by Git, filename rules use the original repository names, and content
@@ -407,8 +397,7 @@ refresh command is needed. For an offline build, run `cargo fetch --locked`
 while online first if dependencies are not cached.
 
 Grammar dependencies may use Cargo aliases (Perl uses `ts-parser-perl` under
-the `tree-sitter-perl` alias) or local paths (Objective-C++); extraction
-includes both. Local Objective-C++ source updates must follow its vendor README.
+the `tree-sitter-perl` alias) or local paths; extraction includes both.
 
 Edit `OVERRIDES` in `src/detection_rules.rs` for project-specific aliases or
 detection hints; keep `FALLBACKS` only for missing upstream entries. Use

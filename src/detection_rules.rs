@@ -80,7 +80,6 @@ pub const OVERRIDES: &[Rule] = &[
     Rule::new("dart").first_line(r"^#!.*\bdart\b"),
     Rule::new("perl").first_line(r"^#!.*\bperl(?:[0-9]+(?:\.[0-9]+)*)?\b"),
     Rule::new("objc").content(r"@(?:interface|implementation|protocol|class|property|end|autoreleasepool|selector|synthesize|dynamic|try|catch|finally|throw|synchronized)\b|(?m)^\s*#\s*import\b|\z"),
-    Rule::new("objcpp").content(r"(?:@(?:interface|implementation|protocol|class|property)\b|#\s*import\b)[\s\S]*(?:\b(?:namespace|template)\b|\bstd::|[^@\w]class\b)|(?:\b(?:namespace|template)\b|\bstd::|(?:^|[^@\w])class\b)[\s\S]*(?:@(?:interface|implementation|protocol|class|property)\b|#\s*import\b)"),
     Rule::new("cmake").files(&["cmake.in"]),
     Rule::new("make").files(&["Makefile.am", "Makefile.in"]),
     Rule::new("lua").first_line(r"^#!.*\b(?:lua(?:[0-9]+(?:\.[0-9]+)*)?|luajit)\b"),
