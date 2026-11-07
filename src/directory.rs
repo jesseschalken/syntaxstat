@@ -55,13 +55,12 @@ fn files(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
 }
 
 fn read_file(root: &Path, relative: &Path, present: bool) -> Result<Option<Vec<u8>>, String> {
-    if !present {
-        return Ok(None);
-    }
-    let path = root.join(relative);
-    fs::read(&path)
-        .map(Some)
-        .map_err(|error| format!("cannot read '{}': {error}", path.display()))
+    present
+        .then(|| {
+            let path = root.join(relative);
+            fs::read(&path).map_err(|error| format!("cannot read '{}': {error}", path.display()))
+        })
+        .transpose()
 }
 
 fn display_path(path: &Path) -> String {

@@ -186,19 +186,15 @@ fn select_by_content<'a>(
 ) -> Option<Language> {
     // Like the loader, prefer longer regex matches, then no regex, then a
     // nonmatching regex. Metadata order provides a deterministic final tie.
-    let mut best = None;
-    for candidate in candidates {
-        let score = match &candidate.content {
-            Some(regex) => regex
-                .find(source)
-                .map_or(-1, |matched| matched.len() as i128),
-            None => 0,
-        };
-        if best.is_none_or(|(_, best_score)| score > best_score) {
-            best = Some((&candidate.language, score));
-        }
-    }
-    best.map(|(language, _)| language.clone())
+    candidates
+        .min_by_key(|candidate| {
+            std::cmp::Reverse(candidate.content.as_ref().map_or(0, |regex| {
+                regex
+                    .find(source)
+                    .map_or(-1, |matched| matched.len() as i128)
+            }))
+        })
+        .map(|candidate| candidate.language.clone())
 }
 
 #[cfg(test)]
