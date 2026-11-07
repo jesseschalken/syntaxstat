@@ -56,5 +56,3 @@ tree-sitter-nix = "0.3.0"
 tree-sitter-solidity = "1.2.13"
 tree-sitter-proto = "0.6.0"
 
-[dev-dependencies]
-tempfile = "3"

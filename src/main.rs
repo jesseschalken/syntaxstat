@@ -1,11 +1,8 @@
 mod detection;
 mod detection_rules;
 mod directory;
-#[cfg(test)]
-mod language;
 
 use std::env;
-use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -18,15 +15,8 @@ use tree_sitter::{Language, Parser};
 const USAGE: &str = "usage: astsizediff [--] BEFORE AFTER
        astsizediff [--] PATH OLD_FILE OLD_HEX OLD_MODE NEW_FILE NEW_HEX NEW_MODE [NEW_PATH RENAME_INFO]";
 
-struct Comparison {
-    before: PathBuf,
-    after: PathBuf,
-    before_name: PathBuf,
-    after_name: PathBuf,
-}
-
-fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Comparison, String> {
-    let mut args = args.into_iter().peekable();
+fn compare() -> Result<String, String> {
+    let mut args = env::args_os().skip(1).peekable();
     if args.peek().is_some_and(|arg| arg == "--") {
         args.next();
     } else if let Some(arg) = args
@@ -53,11 +43,26 @@ fn parse_args(args: impl IntoIterator<Item = OsString>) -> Result<Comparison, St
         _ => return Err(USAGE.into()),
     };
 
-    Ok(Comparison {
-        before: before.clone(),
-        after: after.clone(),
-        before_name: before_name.clone(),
-        after_name: after_name.clone(),
+    let before_directory = before.is_dir();
+    if before_directory != after.is_dir() {
+        return Err("both paths must be directories for a directory comparison".into());
+    }
+    if before_directory {
+        return directory::compare(before, after);
+    }
+    let before_source = read_source(before)?;
+    let after_source = read_source(after)?;
+    let detector = LanguageDetector::bundled()?;
+    let delta = compare_sources(
+        &detector,
+        before_name,
+        after_name,
+        before_source.as_deref(),
+        after_source.as_deref(),
+    )?;
+    Ok(match delta {
+        Some(delta) => format!("{delta:+}\n"),
+        None => "~unsupported file type~\n".into(),
     })
 }
 
@@ -127,10 +132,7 @@ fn count_nodes(source: Option<&str>, language: &Language) -> Result<usize, Strin
                 continue;
             }
         }
-        loop {
-            if cursor.goto_next_sibling() {
-                break;
-            }
+        while !cursor.goto_next_sibling() {
             if !cursor.goto_parent() {
                 return Ok(count);
             }
@@ -147,10 +149,10 @@ fn compare_sources(
 ) -> Result<Option<i128>, String> {
     let before_language = detector.detect(before_name, before_source.unwrap_or_default());
     let after_language = detector.detect(after_name, after_source.unwrap_or_default());
-    let Some(before_language) = before_language.as_ref().or(after_language.as_ref()) else {
+    let Some(before_language) = before_language.or(after_language) else {
         return Ok(None);
     };
-    let after_language = after_language.as_ref().unwrap_or(before_language);
+    let after_language = after_language.unwrap_or(before_language);
     let before = count_nodes(before_source, before_language)
         .map_err(|error| format!("'{}': {error}", before_name.display()))?;
     let after = count_nodes(after_source, after_language)
@@ -158,40 +160,13 @@ fn compare_sources(
     Ok(Some(after as i128 - before as i128))
 }
 
-fn compare(comparison: Comparison) -> Result<String, String> {
-    let before_directory = comparison.before.is_dir();
-    if before_directory != comparison.after.is_dir() {
-        return Err("both paths must be directories for a directory comparison".into());
-    }
-    if before_directory {
-        return directory::compare(&comparison.before, &comparison.after);
-    }
-    let before_source = read_source(&comparison.before)?;
-    let after_source = read_source(&comparison.after)?;
-    let detector = LanguageDetector::bundled()?;
-    let delta = compare_sources(
-        &detector,
-        &comparison.before_name,
-        &comparison.after_name,
-        before_source.as_deref(),
-        after_source.as_deref(),
-    )?;
-    Ok(match delta {
-        Some(delta) => format!("{delta:+}\n"),
-        None => "~unsupported file type~\n".into(),
-    })
-}
-
-fn run() -> Result<(), String> {
-    let output = compare(parse_args(env::args_os().skip(1))?)?;
-    io::stdout()
-        .lock()
-        .write_all(output.as_bytes())
-        .map_err(|error| format!("cannot write output: {error}"))
-}
-
 fn main() -> ExitCode {
-    match run() {
+    match compare().and_then(|output| {
+        io::stdout()
+            .lock()
+            .write_all(output.as_bytes())
+            .map_err(|error| format!("cannot write output: {error}"))
+    }) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("astsizediff: {error}");

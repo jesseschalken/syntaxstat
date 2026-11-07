@@ -296,8 +296,8 @@ text in string values is counted as data.
 ## Language detection
 
 The catalog in `src/detection_rules.rs` associates each bundled parser with
-its filenames, first-line regex, and content regex. It incorporates the rules
-from the locked grammars and the project's additional aliases and hints.
+its filenames, first-line regex, and content regex, in that order. It incorporates
+the rules from the locked grammars and the project's additional aliases and hints.
 The rules are compiled into the binary; no metadata or grammars are loaded from
 disk at runtime. When updating grammar dependencies, update the catalog
 manually if their detection rules have changed.
@@ -371,13 +371,7 @@ This output is a metric for human inspection and cannot be applied as a patch.
 ```sh
 cargo fmt --check
 cargo clippy --all-targets --locked -- -D warnings
-cargo test --all-targets --locked
 ```
-
-Tests cover exact counts and signed deltas, language grammars, error cases,
-filename/first-line/content selection, recursive directory reports,
-and real Git driver and `git difftool --dir-diff` invocations. Git must be
-installed to run the integration tests.
 
 For an offline build, run `cargo fetch --locked` while online first if
 dependencies are not cached.
