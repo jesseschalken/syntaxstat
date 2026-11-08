@@ -61,7 +61,9 @@ fn compare() -> Result<String, String> {
 }
 
 fn format_delta(delta: i128) -> String {
-    if delta != 0 && io::stdout().is_terminal() {
+    if delta == 0 {
+        "0".into()
+    } else if io::stdout().is_terminal() {
         format!("\x1b[{}m{delta:+}\x1b[0m", if delta > 0 { 32 } else { 31 })
     } else {
         format!("{delta:+}")

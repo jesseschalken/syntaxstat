@@ -7,7 +7,7 @@ tree-sitter and prints **after node count minus before node count**:
 +12
 ```
 
-Decreases print `-12`; equal counts print `+0`. Single-file comparisons produce
+Decreases print `-12`; equal counts print `0`. Single-file comparisons produce
 one line. Comparing two directories produces a per-file report and total.
 When stdout is a terminal, positive node changes are green and negative changes
 are red; zero and redirected output remain uncolored.
@@ -199,13 +199,13 @@ Example output:
  changed.json | +2
  deleted.json | -5
  readme.txt   | skipped (unsupported language)
- same.rs      | +0
+ same.rs      | 0
  5 files changed, +2 nodes total (1 skipped)
 ```
 
 Files are matched by relative path and listed in sorted order. Byte-identical
 files are omitted. Content changes with equal node counts, including comment
-edits, are listed with `+0`. Added and deleted files use zero nodes for the
+edits, are listed with `0`. Added and deleted files use zero nodes for the
 missing side, including when an existing file is empty. Renames appear as a
 deletion and an addition; no rename detection is performed.
 
@@ -361,7 +361,7 @@ the other side's grammar as fallback when needed (including additions/deletions)
 - A missing side (`/dev/null`, including on Windows) has zero nodes. An existing
   empty file still has its grammar's root node.
 - Ordinary formatting changes generally preserve counts. Equal counts do not
-  imply equivalent code; renaming identifiers and many other edits can print `+0`.
+  imply equivalent code; renaming identifiers and many other edits can print `0`.
   Some grammars expose significant newlines: adding a final newline to a
   comment-only MATLAB file can add a node.
 - Files must contain UTF-8 source. Files are parsed independently; embedded
