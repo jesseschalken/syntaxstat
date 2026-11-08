@@ -69,13 +69,10 @@ fn format_delta(delta: i128) -> String {
 
 fn read_source(path: &Path) -> Result<Option<String>, String> {
     // Git for Windows' shell can translate /dev/null to the NUL device.
+    let name = path.as_os_str();
     if path == "/dev/null"
         || (cfg!(windows)
-            && path.to_str().is_some_and(|name| {
-                name.strip_suffix(':')
-                    .unwrap_or(name)
-                    .eq_ignore_ascii_case("nul")
-            }))
+            && (name.eq_ignore_ascii_case("nul") || name.eq_ignore_ascii_case("nul:")))
     {
         return Ok(None);
     }
@@ -145,21 +142,21 @@ fn compare_sources(
     after_source: Option<&str>,
 ) -> Result<Option<i128>, String> {
     let before_language = detection_rules::detect(before_name, before_source.unwrap_or_default());
-    let after_language = detection_rules::detect(after_name, after_source.unwrap_or_default());
-    let Some(before_language) = before_language.or(after_language) else {
+    let Some(after_language) =
+        detection_rules::detect(after_name, after_source.unwrap_or_default()).or(before_language)
+    else {
         return Ok(None);
     };
     let count = |name: &Path, source, language| {
         count_nodes(source, language).map_err(|error| format!("'{}': {error}", name.display()))
     };
-    let before = count(before_name, before_source, before_language)?;
+    let before = count(
+        before_name,
+        before_source,
+        before_language.unwrap_or(after_language),
+    )?;
     Ok(Some(
-        count(
-            after_name,
-            after_source,
-            after_language.unwrap_or(before_language),
-        )? as i128
-            - before as i128,
+        count(after_name, after_source, after_language)? as i128 - before as i128,
     ))
 }
 
@@ -172,22 +169,21 @@ fn files(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
             let entry = io_at(entry, "read entry in", &directory)?;
             let relative = relative.join(entry.file_name());
             let path = entry.path();
-            let kind = io_at(entry.file_type(), "inspect", &path)?;
+            let mut kind = io_at(entry.file_type(), "inspect", &path)?;
             if kind.is_dir() {
                 pending.push(relative);
                 continue;
             }
-            let (kind, description) = if kind.is_symlink() {
+            let mut description = "filesystem entry";
+            if kind.is_symlink() {
                 // Git's --symlinks mode can link individual files to the worktree.
                 // Do not follow directory symlinks, which could create cycles.
-                let target = io_at(fs::metadata(&path), "inspect symlink", &path)?;
-                if target.is_dir() {
+                kind = io_at(fs::metadata(&path), "inspect symlink", &path)?.file_type();
+                if kind.is_dir() {
                     continue;
                 }
-                (target.file_type(), "symlink target")
-            } else {
-                (kind, "filesystem entry")
-            };
+                description = "symlink target";
+            }
             if !kind.is_file() {
                 // Avoid opening devices or FIFOs as if they were source files.
                 return Err(format!("unsupported {description}: '{}'", path.display()));
@@ -202,6 +198,7 @@ fn compare_directories(before: &Path, after: &Path) -> Result<String, String> {
     let before_files = files(before)?;
     let after_files = files(after)?;
     let mut rows = Vec::new();
+    let mut width = 0;
     let mut total = 0;
     let mut skipped = 0;
     for relative in before_files.union(&after_files) {
@@ -245,21 +242,15 @@ fn compare_directories(before: &Path, after: &Path) -> Result<String, String> {
         let name = relative
             .to_string_lossy()
             .replace(std::path::MAIN_SEPARATOR, "/");
-        rows.push((
-            if name.chars().any(char::is_control) {
-                format!("{name:?}")
-            } else {
-                name
-            },
-            value,
-        ));
+        let name = if name.chars().any(char::is_control) {
+            format!("{name:?}")
+        } else {
+            name
+        };
+        width = width.max(name.chars().count());
+        rows.push((name, value));
     }
     rows.sort_by(|a, b| a.0.cmp(&b.0));
-    let width = rows
-        .iter()
-        .map(|(name, _)| name.chars().count())
-        .max()
-        .unwrap_or_default();
     let mut output = String::new();
     for (name, value) in &rows {
         writeln!(output, " {name:width$} | {value}").unwrap();
