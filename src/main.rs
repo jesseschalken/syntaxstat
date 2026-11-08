@@ -15,7 +15,9 @@ use tree_sitter::{Language, Parser};
 const USAGE: &str = "usage: astsizediff [--] BEFORE AFTER
        astsizediff [--] PATH OLD_FILE OLD_HEX OLD_MODE NEW_FILE NEW_HEX NEW_MODE [NEW_PATH RENAME_INFO]";
 
-fn compare() -> Result<String, Box<dyn Error>> {
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+fn compare() -> Result<String> {
     let args: Vec<PathBuf> = env::args_os().skip(1).map(PathBuf::from).collect();
     let args = match args.as_slice() {
         [arg, rest @ ..] if arg == "--" => rest,
@@ -59,13 +61,13 @@ fn format_delta(delta: i128) -> String {
     if delta == 0 {
         "0".into()
     } else if io::stdout().is_terminal() {
-        format!("\x1b[{}m{delta:+}\x1b[0m", if delta > 0 { 32 } else { 31 })
+        format!("\x1b[{}m{delta:+}\x1b[0m", 31 + (delta > 0) as u8)
     } else {
         format!("{delta:+}")
     }
 }
 
-fn read_source(path: &Path) -> Result<Option<String>, Box<dyn Error>> {
+fn read_source(path: &Path) -> Result<Option<String>> {
     // Git for Windows' shell can translate /dev/null to the NUL device.
     let name = path.as_os_str();
     if path == "/dev/null"
@@ -76,7 +78,7 @@ fn read_source(path: &Path) -> Result<Option<String>, Box<dyn Error>> {
     Ok(Some(String::from_utf8(fs::read(path)?)?))
 }
 
-fn count_nodes(source: Option<&str>, language: &Language) -> Result<usize, Box<dyn Error>> {
+fn count_nodes(source: Option<&str>, language: &Language) -> Result<usize> {
     let Some(source) = source else {
         return Ok(0);
     };
@@ -130,7 +132,7 @@ fn compare_sources(
     after_name: &Path,
     before_source: Option<&str>,
     after_source: Option<&str>,
-) -> Result<Option<i128>, Box<dyn Error>> {
+) -> Result<Option<i128>> {
     let before_language = detection_rules::detect(before_name, before_source.unwrap_or_default());
     let Some(after_language) =
         detection_rules::detect(after_name, after_source.unwrap_or_default()).or(before_language)
@@ -143,7 +145,7 @@ fn compare_sources(
     ))
 }
 
-fn files(root: &Path) -> Result<BTreeSet<PathBuf>, Box<dyn Error>> {
+fn files(root: &Path) -> Result<BTreeSet<PathBuf>> {
     let mut files = BTreeSet::new();
     let mut pending = vec![PathBuf::new()];
     while let Some(relative) = pending.pop() {
@@ -177,7 +179,7 @@ fn files(root: &Path) -> Result<BTreeSet<PathBuf>, Box<dyn Error>> {
     Ok(files)
 }
 
-fn compare_directories(before: &Path, after: &Path) -> Result<String, Box<dyn Error>> {
+fn compare_directories(before: &Path, after: &Path) -> Result<String> {
     let before_files = files(before)?;
     let after_files = files(after)?;
     let mut rows = Vec::new();
@@ -250,7 +252,7 @@ fn compare_directories(before: &Path, after: &Path) -> Result<String, Box<dyn Er
     Ok(output)
 }
 
-fn main() -> Result<(), Box<dyn Error>> {
+fn main() -> Result<()> {
     #[cfg(windows)]
     if io::stdout().is_terminal() {
         let _ = anstyle_query::windows::enable_ansi_colors();
