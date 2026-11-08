@@ -3,11 +3,11 @@ mod detection_rules;
 use std::{
     collections::BTreeSet,
     env,
+    error::Error,
     fmt::Write as _,
     fs,
     io::{self, IsTerminal, Write},
     path::{Path, PathBuf},
-    process::ExitCode,
 };
 
 use tree_sitter::{Language, Parser};
@@ -15,15 +15,12 @@ use tree_sitter::{Language, Parser};
 const USAGE: &str = "usage: astsizediff [--] BEFORE AFTER
        astsizediff [--] PATH OLD_FILE OLD_HEX OLD_MODE NEW_FILE NEW_HEX NEW_MODE [NEW_PATH RENAME_INFO]";
 
-fn compare() -> Result<String, String> {
+fn compare() -> Result<String, Box<dyn Error>> {
     let args: Vec<PathBuf> = env::args_os().skip(1).map(PathBuf::from).collect();
     let args = match args.as_slice() {
         [arg, rest @ ..] if arg == "--" => rest,
         [arg, ..] if arg.to_string_lossy().starts_with('-') => {
-            return Err(format!(
-                "unexpected option '{}'; {USAGE}",
-                arg.to_string_lossy()
-            ));
+            return Err(format!("unexpected option '{}'; {USAGE}", arg.to_string_lossy()).into());
         }
         args => args,
     };
@@ -36,7 +33,8 @@ fn compare() -> Result<String, String> {
             return Err(format!(
                 "cannot compare unmerged path '{}' without before/after files",
                 path.display()
-            ));
+            )
+            .into());
         }
         _ => return Err(USAGE.into()),
     };
@@ -67,7 +65,7 @@ fn format_delta(delta: i128) -> String {
     }
 }
 
-fn read_source(path: &Path) -> Result<Option<String>, String> {
+fn read_source(path: &Path) -> Result<Option<String>, Box<dyn Error>> {
     // Git for Windows' shell can translate /dev/null to the NUL device.
     let name = path.as_os_str();
     if path == "/dev/null"
@@ -75,24 +73,18 @@ fn read_source(path: &Path) -> Result<Option<String>, String> {
     {
         return Ok(None);
     }
-    String::from_utf8(io_at(fs::read(path), "read", path)?)
-        .map(Some)
-        .map_err(|error| format!("'{}' is not UTF-8 source: {error}", path.display()))
+    Ok(Some(String::from_utf8(fs::read(path)?)?))
 }
 
-fn io_at<T>(result: io::Result<T>, operation: &str, path: &Path) -> Result<T, String> {
-    result.map_err(|error| format!("cannot {operation} '{}': {error}", path.display()))
-}
-
-fn count_nodes(source: Option<&str>, language: &Language) -> Result<usize, String> {
+fn count_nodes(source: Option<&str>, language: &Language) -> Result<usize, Box<dyn Error>> {
     let Some(source) = source else {
         return Ok(0);
     };
     let mut parser = Parser::new();
-    parser
-        .set_language(language)
-        .map_err(|error| format!("cannot load grammar: {error}"))?;
-    let tree = parser.parse(source, None).ok_or("could not parse source")?;
+    parser.set_language(language)?;
+    let tree = parser
+        .parse(source, None)
+        .ok_or_else(|| "could not parse source".to_owned())?;
 
     // Skip entire comment subtrees, including documentation and reader comments.
     // A cursor traverses the tree without recursive Rust calls.
@@ -138,36 +130,29 @@ fn compare_sources(
     after_name: &Path,
     before_source: Option<&str>,
     after_source: Option<&str>,
-) -> Result<Option<i128>, String> {
+) -> Result<Option<i128>, Box<dyn Error>> {
     let before_language = detection_rules::detect(before_name, before_source.unwrap_or_default());
     let Some(after_language) =
         detection_rules::detect(after_name, after_source.unwrap_or_default()).or(before_language)
     else {
         return Ok(None);
     };
-    let count = |name: &Path, source, language| {
-        count_nodes(source, language).map_err(|error| format!("'{}': {error}", name.display()))
-    };
-    let before = count(
-        before_name,
-        before_source,
-        before_language.unwrap_or(after_language),
-    )?;
+    let before = count_nodes(before_source, before_language.unwrap_or(after_language))?;
     Ok(Some(
-        count(after_name, after_source, after_language)? as i128 - before as i128,
+        count_nodes(after_source, after_language)? as i128 - before as i128,
     ))
 }
 
-fn files(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
+fn files(root: &Path) -> Result<BTreeSet<PathBuf>, Box<dyn Error>> {
     let mut files = BTreeSet::new();
     let mut pending = vec![PathBuf::new()];
     while let Some(relative) = pending.pop() {
         let directory = root.join(&relative);
-        for entry in io_at(fs::read_dir(&directory), "read directory", &directory)? {
-            let entry = io_at(entry, "read entry in", &directory)?;
+        for entry in fs::read_dir(&directory)? {
+            let entry = entry?;
             let relative = relative.join(entry.file_name());
             let path = entry.path();
-            let mut kind = io_at(entry.file_type(), "inspect", &path)?;
+            let mut kind = entry.file_type()?;
             if kind.is_dir() {
                 pending.push(relative);
                 continue;
@@ -176,7 +161,7 @@ fn files(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
             if kind.is_symlink() {
                 // Git's --symlinks mode can link individual files to the worktree.
                 // Do not follow directory symlinks, which could create cycles.
-                kind = io_at(fs::metadata(&path), "inspect symlink", &path)?.file_type();
+                kind = fs::metadata(&path)?.file_type();
                 if kind.is_dir() {
                     continue;
                 }
@@ -184,7 +169,7 @@ fn files(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
             }
             if !kind.is_file() {
                 // Avoid opening devices or FIFOs as if they were source files.
-                return Err(format!("unsupported {description}: '{}'", path.display()));
+                return Err(format!("unsupported {description}: '{}'", path.display()).into());
             }
             files.insert(relative);
         }
@@ -192,7 +177,7 @@ fn files(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
     Ok(files)
 }
 
-fn compare_directories(before: &Path, after: &Path) -> Result<String, String> {
+fn compare_directories(before: &Path, after: &Path) -> Result<String, Box<dyn Error>> {
     let before_files = files(before)?;
     let after_files = files(after)?;
     let mut rows = Vec::new();
@@ -203,10 +188,7 @@ fn compare_directories(before: &Path, after: &Path) -> Result<String, String> {
         let read = |root: &Path, files: &BTreeSet<PathBuf>| {
             files
                 .contains(relative)
-                .then(|| {
-                    let path = root.join(relative);
-                    io_at(fs::read(&path), "read", &path)
-                })
+                .then(|| fs::read(root.join(relative)))
                 .transpose()
         };
         let before = read(before, &before_files)?;
@@ -251,7 +233,7 @@ fn compare_directories(before: &Path, after: &Path) -> Result<String, String> {
     rows.sort_by_cached_key(|row| row.0.clone());
     let mut output = String::new();
     for (name, value) in &rows {
-        writeln!(output, " {name:width$} | {value}").unwrap();
+        writeln!(output, " {name:width$} | {value}")?;
     }
     writeln!(
         output,
@@ -264,25 +246,15 @@ fn compare_directories(before: &Path, after: &Path) -> Result<String, String> {
         } else {
             String::new()
         }
-    )
-    .unwrap();
+    )?;
     Ok(output)
 }
 
-fn main() -> ExitCode {
+fn main() -> Result<(), Box<dyn Error>> {
     #[cfg(windows)]
     if io::stdout().is_terminal() {
         let _ = anstyle_query::windows::enable_ansi_colors();
     }
-    if let Err(error) = compare().and_then(|output| {
-        io::stdout()
-            .lock()
-            .write_all(output.as_bytes())
-            .map_err(|error| format!("cannot write output: {error}"))
-    }) {
-        eprintln!("astsizediff: {error}");
-        ExitCode::from(2)
-    } else {
-        ExitCode::SUCCESS
-    }
+    io::stdout().lock().write_all(compare()?.as_bytes())?;
+    Ok(())
 }
