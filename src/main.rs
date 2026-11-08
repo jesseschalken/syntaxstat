@@ -79,13 +79,13 @@ fn read_source(path: &Path) -> Result<Option<String>, String> {
     {
         return Ok(None);
     }
-    String::from_utf8(read_file(path)?)
+    String::from_utf8(io_at(fs::read(path), "read", path)?)
         .map(Some)
         .map_err(|error| format!("'{}' is not UTF-8 source: {error}", path.display()))
 }
 
-fn read_file(path: &Path) -> Result<Vec<u8>, String> {
-    fs::read(path).map_err(|error| format!("cannot read '{}': {error}", path.display()))
+fn io_at<T>(result: io::Result<T>, operation: &str, path: &Path) -> Result<T, String> {
+    result.map_err(|error| format!("cannot {operation} '{}': {error}", path.display()))
 }
 
 fn count_nodes(source: Option<&str>, language: &Language) -> Result<usize, String> {
@@ -168,39 +168,29 @@ fn files(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
     let mut pending = vec![PathBuf::new()];
     while let Some(relative) = pending.pop() {
         let directory = root.join(&relative);
-        for entry in fs::read_dir(&directory)
-            .map_err(|error| format!("cannot read directory '{}': {error}", directory.display()))?
-        {
-            let entry = entry.map_err(|error| {
-                format!("cannot read entry in '{}': {error}", directory.display())
-            })?;
+        for entry in io_at(fs::read_dir(&directory), "read directory", &directory)? {
+            let entry = io_at(entry, "read entry in", &directory)?;
             let relative = relative.join(entry.file_name());
             let path = entry.path();
-            let kind = entry
-                .file_type()
-                .map_err(|error| format!("cannot inspect '{}': {error}", path.display()))?;
+            let kind = io_at(entry.file_type(), "inspect", &path)?;
             if kind.is_dir() {
                 pending.push(relative);
                 continue;
             }
-            if kind.is_symlink() {
+            let (kind, description) = if kind.is_symlink() {
                 // Git's --symlinks mode can link individual files to the worktree.
                 // Do not follow directory symlinks, which could create cycles.
-                let target = fs::metadata(&path).map_err(|error| {
-                    format!("cannot inspect symlink '{}': {error}", path.display())
-                })?;
+                let target = io_at(fs::metadata(&path), "inspect symlink", &path)?;
                 if target.is_dir() {
                     continue;
                 }
-                if !target.is_file() {
-                    return Err(format!("unsupported symlink target: '{}'", path.display()));
-                }
-            } else if !kind.is_file() {
+                (target.file_type(), "symlink target")
+            } else {
+                (kind, "filesystem entry")
+            };
+            if !kind.is_file() {
                 // Avoid opening devices or FIFOs as if they were source files.
-                return Err(format!(
-                    "unsupported filesystem entry: '{}'",
-                    path.display()
-                ));
+                return Err(format!("unsupported {description}: '{}'", path.display()));
             }
             files.insert(relative);
         }
@@ -218,7 +208,10 @@ fn compare_directories(before: &Path, after: &Path) -> Result<String, String> {
         let read = |root: &Path, files: &BTreeSet<PathBuf>| {
             files
                 .contains(relative)
-                .then(|| read_file(&root.join(relative)))
+                .then(|| {
+                    let path = root.join(relative);
+                    io_at(fs::read(&path), "read", &path)
+                })
                 .transpose()
         };
         let before = read(before, &before_files)?;
@@ -226,19 +219,18 @@ fn compare_directories(before: &Path, after: &Path) -> Result<String, String> {
         if before == after {
             continue;
         }
-        let change = match [before.as_deref(), after.as_deref()]
-            .map(|bytes| bytes.map(std::str::from_utf8).transpose())
+        let change = if let [Ok(before_text), Ok(after_text)] =
+            [before.as_deref(), after.as_deref()]
+                .map(|bytes| bytes.map(std::str::from_utf8).transpose())
+            && !before_text
+                .into_iter()
+                .chain(after_text)
+                .any(|s| s.contains('\0'))
         {
-            [Ok(before_text), Ok(after_text)]
-                if !before_text
-                    .into_iter()
-                    .chain(after_text)
-                    .any(|s| s.contains('\0')) =>
-            {
-                compare_sources(relative, relative, before_text, after_text)?
-                    .ok_or("unsupported language")
-            }
-            _ => Err("binary or non-UTF-8"),
+            compare_sources(relative, relative, before_text, after_text)?
+                .ok_or("unsupported language")
+        } else {
+            Err("binary or non-UTF-8")
         };
         let value = match change {
             Ok(delta) => {

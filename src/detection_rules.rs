@@ -153,9 +153,10 @@ pub(crate) fn detect(path: &Path, source: &str) -> Option<&'static Language> {
                 (
                     (
                         filename_rank,
-                        content.as_ref().map_or(0, |regex| {
-                            regex.find(source).map_or(-1, |m| m.len() as i128)
-                        }),
+                        // An absent rule ties a zero-length match and beats a failed match.
+                        content
+                            .as_ref()
+                            .map_or(Some(0), |regex| regex.find(source).map(|m| m.len())),
                     ),
                     language,
                 )
