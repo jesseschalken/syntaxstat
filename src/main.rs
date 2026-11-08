@@ -54,10 +54,7 @@ fn compare() -> Result<String, String> {
         read_source(before)?.as_deref(),
         read_source(after)?.as_deref(),
     )
-    .map(|delta| match delta {
-        Some(delta) => format!("{}\n", format_delta(delta)),
-        None => "~unsupported file type~\n".into(),
-    })
+    .map(|delta| delta.map_or_else(|| "~unsupported file type~".into(), format_delta) + "\n")
 }
 
 fn format_delta(delta: i128) -> String {
@@ -152,11 +149,18 @@ fn compare_sources(
     let Some(before_language) = before_language.or(after_language) else {
         return Ok(None);
     };
-    let before = count_nodes(before_source, before_language)
-        .map_err(|error| format!("'{}': {error}", before_name.display()))?;
-    let after = count_nodes(after_source, after_language.unwrap_or(before_language))
-        .map_err(|error| format!("'{}': {error}", after_name.display()))?;
-    Ok(Some(after as i128 - before as i128))
+    let count = |name: &Path, source, language| {
+        count_nodes(source, language).map_err(|error| format!("'{}': {error}", name.display()))
+    };
+    let before = count(before_name, before_source, before_language)?;
+    Ok(Some(
+        count(
+            after_name,
+            after_source,
+            after_language.unwrap_or(before_language),
+        )? as i128
+            - before as i128,
+    ))
 }
 
 fn files(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
@@ -263,7 +267,7 @@ fn compare_directories(before: &Path, after: &Path) -> Result<String, String> {
         .iter()
         .map(|(name, _)| name.chars().count())
         .max()
-        .unwrap_or(0);
+        .unwrap_or_default();
     let mut output = String::new();
     for (name, value) in &rows {
         writeln!(output, " {name:width$} | {value}").unwrap();

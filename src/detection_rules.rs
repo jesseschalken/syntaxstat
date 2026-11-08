@@ -120,46 +120,47 @@ pub(crate) fn detect(path: &Path, source: &str) -> Option<&'static Language> {
     let filename = path
         .file_name()
         .and_then(OsStr::to_str)
-        .or_else(|| path.extension().and_then(OsStr::to_str));
+        .or_else(|| path.extension().and_then(OsStr::to_str))
+        .unwrap_or_default();
     let first_line = source
         .strip_prefix('\u{feff}')
         .unwrap_or(source)
         .lines()
         .next()
-        .unwrap_or("");
+        .unwrap_or_default();
     // Filename matches outrank first-line matches; content breaks ties.
     RULES
         .iter()
+        // max_by_key keeps the last equal maximum; reverse to preserve rule priority.
+        .rev()
         .filter_map(|(language, file_types, first_line_rule, content)| {
             // A file type matches the whole name or a suffix after a dot.
-            let filename_rank = filename.and_then(|filename| {
-                file_types
-                    .split_terminator('/')
-                    .filter_map(|file_type| {
-                        let (prefix, suffix) = filename
-                            .split_at_checked(filename.len().checked_sub(file_type.len())?)?;
-                        (suffix.eq_ignore_ascii_case(file_type)
-                            && (prefix.is_empty() || prefix.ends_with('.')))
-                        .then_some((file_type.len(), suffix == file_type))
-                    })
-                    .max()
-            });
+            let filename_rank = file_types
+                .split_terminator('/')
+                .filter_map(|file_type| {
+                    let (prefix, suffix) =
+                        filename.split_at_checked(filename.len().checked_sub(file_type.len())?)?;
+                    (suffix.eq_ignore_ascii_case(file_type)
+                        && (prefix.is_empty() || prefix.ends_with('.')))
+                    .then_some((file_type.len(), suffix == file_type))
+                })
+                .max();
             (filename_rank.is_some()
                 || first_line_rule
                     .as_ref()
                     .is_some_and(|regex| regex.is_match(first_line)))
             .then(|| {
                 (
-                    std::cmp::Reverse((
+                    (
                         filename_rank,
                         content.as_ref().map_or(0, |regex| {
                             regex.find(source).map_or(-1, |m| m.len() as i128)
                         }),
-                    )),
+                    ),
                     language,
                 )
             })
         })
-        .min_by_key(|(rank, _)| *rank)
+        .max_by_key(|(rank, _)| *rank)
         .map(|(_, language)| language)
 }
