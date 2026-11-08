@@ -21,9 +21,9 @@ fn compare() -> Result<String> {
     let args: Vec<_> = env::args_os().skip(1).map(PathBuf::from).collect();
     let args = match args.as_slice() {
         [arg, rest @ ..] if arg == "--" => rest,
-        [arg, ..] if arg.to_string_lossy().starts_with('-') => {
-            return Err(format!("unexpected option '{}'; {USAGE}", arg.to_string_lossy()).into());
-        }
+        [arg, ..] if arg.to_string_lossy().starts_with('-') => return Err(
+            format!("unexpected option '{}'; {USAGE}", arg.to_string_lossy()).into()
+        ),
         args => args,
     };
 
@@ -31,20 +31,19 @@ fn compare() -> Result<String> {
         [before, after] => (before, after, before, after),
         [path, before, _, _, after, _, _] => (before, after, path, path),
         [path, before, _, _, after, _, _, new_path, _] => (before, after, path, new_path),
-        [path] => {
-            return Err(format!(
+        [path] => return Err(
+            format!(
                 "cannot compare unmerged path '{}' without before/after files",
                 path.display()
             )
-            .into());
-        }
+            .into()
+        ),
         _ => return Err(USAGE.into()),
     };
 
     let before_directory = before.is_dir();
-    if before_directory != after.is_dir() {
-        return Err("both paths must be directories for a directory comparison".into());
-    }
+    let _ = before_directory != after.is_dir()
+        && return Err("both paths must be directories for a directory comparison".into());
     if before_directory {
         return compare_directories(before, after);
     }
@@ -189,14 +188,14 @@ fn compare_directories(before: &Path, after: &Path) -> Result<String> {
     let mut total = 0;
     let mut skipped = 0;
     for relative in before_files.union(&after_files) {
-        let read = |root: &Path, files: &BTreeSet<PathBuf>| {
-            files
-                .contains(relative)
-                .then(|| fs::read(root.join(relative)))
-                .transpose()
-        };
-        let before = read(before, &before_files)?;
-        let after = read(after, &after_files)?;
+        let before = before_files
+            .contains(relative)
+            .then(|| fs::read(before.join(relative)))
+            .transpose()?;
+        let after = after_files
+            .contains(relative)
+            .then(|| fs::read(after.join(relative)))
+            .transpose()?;
         if before == after {
             continue;
         }
