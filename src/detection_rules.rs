@@ -3,25 +3,19 @@ use std::{path::Path, sync::LazyLock};
 use regex::Regex;
 use tree_sitter::Language;
 
-struct Rule {
-    language: Language,
-    file_types: Vec<&'static str>,
-    first_line: Option<Regex>,
-    content: Option<Regex>,
-}
-
 macro_rules! rules {
     ($(
         $language:ident $(:: $grammar:ident)?, $file_types:expr
         $(, $first_line:literal)?
         $(, content: $content:literal)?;
     )*) => {
-        static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| vec![$(Rule {
-            language: rules!(@language $language $($grammar)?).into(),
-            file_types: $file_types.split_terminator('/').collect(),
-            first_line: rules!(@option $($first_line)?),
-            content: rules!(@option $($content)?),
-        }),*]);
+        // Language, file types, first-line regex, content regex.
+        static RULES: LazyLock<Vec<(Language, Vec<&str>, Option<Regex>, Option<Regex>)>> = LazyLock::new(|| vec![$((
+            rules!(@language $language $($grammar)?).into(),
+            $file_types.split_terminator('/').collect(),
+            rules!(@option $($first_line)?),
+            rules!(@option $($content)?),
+        )),*]);
     };
     (@option $value:expr) => { Some(Regex::new($value).expect("invalid detection regex")) };
     (@option) => { None };
@@ -136,11 +130,10 @@ pub(crate) fn detect(path: &Path, source: &str) -> Option<&'static Language> {
     // Filename matches outrank first-line matches; content breaks ties.
     RULES
         .iter()
-        .filter_map(|candidate| {
+        .filter_map(|(language, file_types, first_line_rule, content)| {
             // A file type matches the whole name or a suffix after a dot.
             let filename_rank = filename.and_then(|filename| {
-                candidate
-                    .file_types
+                file_types
                     .iter()
                     .filter_map(|file_type| {
                         let start = filename.len().checked_sub(file_type.len())?;
@@ -151,21 +144,21 @@ pub(crate) fn detect(path: &Path, source: &str) -> Option<&'static Language> {
                     })
                     .max()
             });
-            if filename_rank.is_none()
-                && !candidate
-                    .first_line
+            (filename_rank.is_some()
+                || first_line_rule
                     .as_ref()
-                    .is_some_and(|regex| regex.is_match(first_line))
-            {
-                return None;
-            }
-            let content_rank = candidate.content.as_ref().map_or(0, |regex| {
-                regex.find(source).map_or(-1, |m| m.len() as i128)
-            });
-            Some((
-                std::cmp::Reverse((filename_rank, content_rank)),
-                &candidate.language,
-            ))
+                    .is_some_and(|regex| regex.is_match(first_line)))
+            .then(|| {
+                (
+                    std::cmp::Reverse((
+                        filename_rank,
+                        content.as_ref().map_or(0, |regex| {
+                            regex.find(source).map_or(-1, |m| m.len() as i128)
+                        }),
+                    )),
+                    language,
+                )
+            })
         })
         .min_by_key(|(rank, _)| *rank)
         .map(|(_, language)| language)

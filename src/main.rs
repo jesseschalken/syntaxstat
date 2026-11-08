@@ -18,7 +18,7 @@ const USAGE: &str = "usage: astsizediff [--] BEFORE AFTER
 fn compare() -> Result<String, String> {
     let args: Vec<PathBuf> = env::args_os().skip(1).map(PathBuf::from).collect();
     let args = match args.as_slice() {
-        [arg, rest @ ..] if arg == Path::new("--") => rest,
+        [arg, rest @ ..] if arg == "--" => rest,
         [arg, ..] if arg.to_string_lossy().starts_with('-') => {
             return Err(format!(
                 "unexpected option '{}'; {USAGE}",
@@ -48,13 +48,11 @@ fn compare() -> Result<String, String> {
     if before_directory {
         return compare_directories(before, after);
     }
-    let before_source = read_source(before)?;
-    let after_source = read_source(after)?;
     compare_sources(
         before_name,
         after_name,
-        before_source.as_deref(),
-        after_source.as_deref(),
+        read_source(before)?.as_deref(),
+        read_source(after)?.as_deref(),
     )
     .map(|delta| match delta {
         Some(delta) => format!("{}\n", format_delta(delta)),
@@ -72,7 +70,7 @@ fn format_delta(delta: i128) -> String {
 
 fn read_source(path: &Path) -> Result<Option<String>, String> {
     // Git for Windows' shell can translate /dev/null to the NUL device.
-    if path == Path::new("/dev/null")
+    if path == "/dev/null"
         || (cfg!(windows)
             && path.to_str().is_some_and(|name| {
                 name.strip_suffix(':')
@@ -151,10 +149,9 @@ fn compare_sources(
     let Some(before_language) = before_language.or(after_language) else {
         return Ok(None);
     };
-    let after_language = after_language.unwrap_or(before_language);
     let before = count_nodes(before_source, before_language)
         .map_err(|error| format!("'{}': {error}", before_name.display()))?;
-    let after = count_nodes(after_source, after_language)
+    let after = count_nodes(after_source, after_language.unwrap_or(before_language))
         .map_err(|error| format!("'{}': {error}", after_name.display()))?;
     Ok(Some(after as i128 - before as i128))
 }
@@ -164,9 +161,9 @@ fn files(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
     let mut pending = vec![PathBuf::new()];
     while let Some(relative) = pending.pop() {
         let directory = root.join(&relative);
-        let entries = fs::read_dir(&directory)
-            .map_err(|error| format!("cannot read directory '{}': {error}", directory.display()))?;
-        for entry in entries {
+        for entry in fs::read_dir(&directory)
+            .map_err(|error| format!("cannot read directory '{}': {error}", directory.display()))?
+        {
             let entry = entry.map_err(|error| {
                 format!("cannot read entry in '{}': {error}", directory.display())
             })?;
