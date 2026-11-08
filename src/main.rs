@@ -54,7 +54,7 @@ fn compare() -> Result<String> {
         read_source(before)?.as_deref(),
         read_source(after)?.as_deref(),
     )
-    .map(|delta| delta.map_or_else(|| "~unsupported file type~".into(), format_delta) + "\n")
+    .map(|delta| delta.map_or("~unsupported file type~".into(), format_delta) + "\n")
 }
 
 fn format_delta(delta: i128) -> String {
