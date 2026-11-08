@@ -9,6 +9,8 @@ tree-sitter and prints **after node count minus before node count**:
 
 Decreases print `-12`; equal counts print `+0`. Single-file comparisons produce
 one line. Comparing two directories produces a per-file report and total.
+When stdout is a terminal, positive node changes are green and negative changes
+are red; zero and redirected output remain uncolored.
 
 ## Build and install
 

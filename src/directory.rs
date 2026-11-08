@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::compare_sources;
+use crate::{compare_sources, format_delta};
 
 fn files(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
     let mut files = BTreeSet::new();
@@ -86,7 +86,7 @@ pub fn compare(before: &Path, after: &Path) -> Result<String, String> {
         let value = match change {
             Ok(delta) => {
                 total += delta;
-                format!("{delta:+}")
+                format_delta(delta)
             }
             Err(reason) => {
                 skipped += 1;
@@ -115,9 +115,10 @@ pub fn compare(before: &Path, after: &Path) -> Result<String, String> {
     }
     write!(
         output,
-        " {} file{} changed, {total:+} nodes total",
+        " {} file{} changed, {} nodes total",
         rows.len(),
-        if rows.len() == 1 { "" } else { "s" }
+        if rows.len() == 1 { "" } else { "s" },
+        format_delta(total)
     )
     .unwrap();
     if skipped > 0 {

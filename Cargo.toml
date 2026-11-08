@@ -56,3 +56,5 @@ tree-sitter-nix = "0.3.0"
 tree-sitter-solidity = "1.2.13"
 tree-sitter-proto = "0.6.0"
 
+[target.'cfg(windows)'.dependencies]
+anstyle-query = "1.1.5"

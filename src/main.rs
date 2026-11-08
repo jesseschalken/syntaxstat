@@ -4,7 +4,7 @@ mod directory;
 
 use std::{
     env, fs,
-    io::{self, Write},
+    io::{self, IsTerminal, Write},
     path::{Path, PathBuf},
     process::ExitCode,
 };
@@ -58,9 +58,17 @@ fn compare() -> Result<String, String> {
         after_source.as_deref(),
     )?;
     Ok(match delta {
-        Some(delta) => format!("{delta:+}\n"),
+        Some(delta) => format!("{}\n", format_delta(delta)),
         None => "~unsupported file type~\n".into(),
     })
+}
+
+fn format_delta(delta: i128) -> String {
+    if delta != 0 && io::stdout().is_terminal() {
+        format!("\x1b[{}m{delta:+}\x1b[0m", if delta > 0 { 32 } else { 31 })
+    } else {
+        format!("{delta:+}")
+    }
 }
 
 fn read_source(path: &Path) -> Result<Option<String>, String> {
@@ -168,6 +176,10 @@ fn compare_sources(
 }
 
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    if io::stdout().is_terminal() {
+        let _ = anstyle_query::windows::enable_ansi_colors();
+    }
     match compare().and_then(|output| {
         io::stdout()
             .lock()
