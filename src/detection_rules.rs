@@ -162,6 +162,6 @@ pub(crate) fn detect(path: &Path, source: &str) -> Option<&'static Language> {
                 )
             })
         })
-        .max_by_key(|(rank, _)| *rank)
-        .map(|(_, language)| language)
+        .max_by_key(|rule| rule.0)
+        .map(|rule| rule.1)
 }

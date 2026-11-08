@@ -71,8 +71,7 @@ fn read_source(path: &Path) -> Result<Option<String>, String> {
     // Git for Windows' shell can translate /dev/null to the NUL device.
     let name = path.as_os_str();
     if path == "/dev/null"
-        || (cfg!(windows)
-            && (name.eq_ignore_ascii_case("nul") || name.eq_ignore_ascii_case("nul:")))
+        || cfg!(windows) && (name.eq_ignore_ascii_case("nul") || name.eq_ignore_ascii_case("nul:"))
     {
         return Ok(None);
     }
@@ -103,24 +102,23 @@ fn count_nodes(source: Option<&str>, language: &Language) -> Result<usize, Strin
         let node = cursor.node();
         let kind = node.kind();
         // SQL's COMMENT keyword is code, even though its node has this suffix.
-        let is_comment = (kind.ends_with("_comment") && kind != "keyword_comment")
+        let is_comment = kind.ends_with("_comment") && kind != "keyword_comment"
             || matches!(
                 kind,
                 "comment" | "pod" | "marginalia" | "Comment" | "haddock" | "xml_doc" | "dis_expr"
             )
-            || (kind == "prolog"
+            || kind == "prolog"
                 && node
                     .children(&mut node.walk())
-                    .all(|child| child.kind() == "Comment"))
-            || (kind == "html_block"
-                && source
-                    .get(node.byte_range())
-                    .and_then(|text| text.trim_start().strip_prefix("<!--"))
-                    .is_some_and(|comment| {
-                        comment
+                    .all(|child| child.kind() == "Comment")
+            || kind == "html_block"
+                && source.get(node.byte_range()).is_some_and(|text| {
+                    let text = text.trim_start();
+                    text.starts_with("<!--")
+                        && text
                             .split_once("-->")
                             .is_none_or(|(_, rest)| rest.trim().is_empty())
-                    }));
+                });
         if !is_comment {
             count += 1;
             if cursor.goto_first_child() {
@@ -216,29 +214,6 @@ fn compare_directories(before: &Path, after: &Path) -> Result<String, String> {
         if before == after {
             continue;
         }
-        let change = if let [Ok(before_text), Ok(after_text)] =
-            [before.as_deref(), after.as_deref()]
-                .map(|bytes| bytes.map(std::str::from_utf8).transpose())
-            && !before_text
-                .into_iter()
-                .chain(after_text)
-                .any(|s| s.contains('\0'))
-        {
-            compare_sources(relative, relative, before_text, after_text)?
-                .ok_or("unsupported language")
-        } else {
-            Err("binary or non-UTF-8")
-        };
-        let value = match change {
-            Ok(delta) => {
-                total += delta;
-                format_delta(delta)
-            }
-            Err(reason) => {
-                skipped += 1;
-                format!("skipped ({reason})")
-            }
-        };
         let name = relative
             .to_string_lossy()
             .replace(std::path::MAIN_SEPARATOR, "/");
@@ -248,9 +223,32 @@ fn compare_directories(before: &Path, after: &Path) -> Result<String, String> {
             name
         };
         width = width.max(name.chars().count());
-        rows.push((name, value));
+        rows.push((
+            name,
+            match if let [Ok(before_text), Ok(after_text)] = [before.as_deref(), after.as_deref()]
+                .map(|bytes| bytes.map(std::str::from_utf8).transpose())
+                && !before_text
+                    .into_iter()
+                    .chain(after_text)
+                    .any(|s| s.contains('\0'))
+            {
+                compare_sources(relative, relative, before_text, after_text)?
+                    .ok_or("unsupported language")
+            } else {
+                Err("binary or non-UTF-8")
+            } {
+                Ok(delta) => {
+                    total += delta;
+                    format_delta(delta)
+                }
+                Err(reason) => {
+                    skipped += 1;
+                    format!("skipped ({reason})")
+                }
+            },
+        ));
     }
-    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    rows.sort_by_cached_key(|row| row.0.clone());
     let mut output = String::new();
     for (name, value) in &rows {
         writeln!(output, " {name:width$} | {value}").unwrap();
