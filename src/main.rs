@@ -18,7 +18,7 @@ const USAGE: &str = "usage: astsizediff [--] BEFORE AFTER
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 fn compare() -> Result<String> {
-    let args: Vec<PathBuf> = env::args_os().skip(1).map(PathBuf::from).collect();
+    let args: Vec<_> = env::args_os().skip(1).map(PathBuf::from).collect();
     let args = match args.as_slice() {
         [arg, rest @ ..] if arg == "--" => rest,
         [arg, ..] if arg.to_string_lossy().starts_with('-') => {
@@ -70,12 +70,13 @@ fn format_delta(delta: i128) -> String {
 fn read_source(path: &Path) -> Result<Option<String>> {
     // Git for Windows' shell can translate /dev/null to the NUL device.
     let name = path.as_os_str();
-    if path == "/dev/null"
+    Ok(if path == "/dev/null"
         || cfg!(windows) && (name.eq_ignore_ascii_case("nul") || name.eq_ignore_ascii_case("nul:"))
     {
-        return Ok(None);
-    }
-    Ok(Some(String::from_utf8(fs::read(path)?)?))
+        None
+    } else {
+        Some(String::from_utf8(fs::read(path)?)?)
+    })
 }
 
 fn count_nodes(source: Option<&str>, language: &Language) -> Result<usize> {
@@ -159,16 +160,17 @@ fn files(root: &Path) -> Result<BTreeSet<PathBuf>> {
                 pending.push(relative);
                 continue;
             }
-            let mut description = "filesystem entry";
-            if kind.is_symlink() {
+            let description = if kind.is_symlink() {
                 // Git's --symlinks mode can link individual files to the worktree.
                 // Do not follow directory symlinks, which could create cycles.
                 kind = fs::metadata(&path)?.file_type();
                 if kind.is_dir() {
                     continue;
                 }
-                description = "symlink target";
-            }
+                "symlink target"
+            } else {
+                "filesystem entry"
+            };
             if !kind.is_file() {
                 // Avoid opening devices or FIFOs as if they were source files.
                 return Err(format!("unsupported {description}: '{}'", path.display()).into());
@@ -198,14 +200,12 @@ fn compare_directories(before: &Path, after: &Path) -> Result<String> {
         if before == after {
             continue;
         }
-        let name = relative
+        let mut name = relative
             .to_string_lossy()
             .replace(std::path::MAIN_SEPARATOR, "/");
-        let name = if name.chars().any(char::is_control) {
-            format!("{name:?}")
-        } else {
-            name
-        };
+        if name.chars().any(char::is_control) {
+            name = format!("{name:?}");
+        }
         width = width.max(name.chars().count());
         rows.push((
             name,
@@ -232,7 +232,6 @@ fn compare_directories(before: &Path, after: &Path) -> Result<String> {
             },
         ));
     }
-    rows.sort_by_cached_key(|row| row.0.clone());
     let mut output = String::new();
     for (name, value) in &rows {
         writeln!(output, " {name:width$} | {value}")?;
