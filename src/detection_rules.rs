@@ -1,10 +1,13 @@
-use tree_sitter_language::LanguageFn;
+use std::sync::LazyLock;
 
-pub(crate) struct Rule<L = LanguageFn, R = &'static str> {
-    pub(crate) language: L,
+use regex::Regex;
+use tree_sitter::Language;
+
+pub(crate) struct Rule {
+    pub(crate) language: Language,
     pub(crate) file_types: &'static [&'static str],
-    pub(crate) first_line: Option<R>,
-    pub(crate) content: Option<R>,
+    pub(crate) first_line: Option<Regex>,
+    pub(crate) content: Option<Regex>,
 }
 
 macro_rules! rules {
@@ -13,14 +16,14 @@ macro_rules! rules {
         $(, $first_line:literal)?
         $(, content: $content:literal)?;
     )*) => {
-        &[$(Rule {
-            language: rules!(@language $language $($grammar)?),
+        pub(crate) static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| vec![$(Rule {
+            language: rules!(@language $language $($grammar)?).into(),
             file_types: &$file_types,
             first_line: rules!(@option $($first_line)?),
             content: rules!(@option $($content)?),
-        }),*]
+        }),*]);
     };
-    (@option $value:expr) => { Some($value) };
+    (@option $value:expr) => { Some(Regex::new($value).expect("invalid detection regex")) };
     (@option) => { None };
     (@language $language:ident $grammar:ident) => { $language::$grammar };
     (@language $language:ident) => { $language::LANGUAGE };
@@ -28,7 +31,7 @@ macro_rules! rules {
 
 // Rules are in priority order. Grammars default to LANGUAGE; an optional regex
 // after the file types matches the first line, and content regexes are labeled.
-pub(crate) const RULES: &[Rule] = rules! {
+rules! {
     tree_sitter_bash,
         [
             "sh", "bash", ".bashrc", ".bash_profile", "ebuild", "eclass", ".profile",
@@ -127,4 +130,4 @@ pub(crate) const RULES: &[Rule] = rules! {
     tree_sitter_fortran, ["f", "for", "ftn", "f77", "f90", "f95", "f03", "f08", "f18"];
     tree_sitter_nix, ["nix"], r#"^#!.*\bnix-shell\b"#;
     tree_sitter_proto, ["proto"];
-};
+}

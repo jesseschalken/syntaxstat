@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{compare_sources, detection};
+use crate::compare_sources;
 
 fn files(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
     let mut files = BTreeSet::new();
@@ -19,7 +19,7 @@ fn files(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
                 format!("cannot read entry in '{}': {error}", directory.display())
             })?;
             let relative = relative.join(entry.file_name());
-            let path = root.join(&relative);
+            let path = entry.path();
             let kind = entry
                 .file_type()
                 .map_err(|error| format!("cannot inspect '{}': {error}", path.display()))?;
@@ -52,25 +52,21 @@ fn files(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
     Ok(files)
 }
 
-fn read_file(root: &Path, relative: &Path, present: bool) -> Result<Option<Vec<u8>>, String> {
-    present
-        .then(|| {
-            let path = root.join(relative);
-            fs::read(&path).map_err(|error| format!("cannot read '{}': {error}", path.display()))
-        })
-        .transpose()
-}
-
 pub fn compare(before: &Path, after: &Path) -> Result<String, String> {
     let before_files = files(before)?;
     let after_files = files(after)?;
-    let detector = detection::bundled()?;
+    let read = |root: &Path, files: &BTreeSet<PathBuf>, relative: &Path| {
+        files
+            .contains(relative)
+            .then(|| crate::read_file(&root.join(relative)))
+            .transpose()
+    };
     let mut rows = Vec::new();
     let mut total = 0;
     let mut skipped = 0;
     for relative in before_files.union(&after_files) {
-        let before = read_file(before, relative, before_files.contains(relative))?;
-        let after = read_file(after, relative, after_files.contains(relative))?;
+        let before = read(before, &before_files, relative)?;
+        let after = read(after, &after_files, relative)?;
         if before == after {
             continue;
         }
@@ -82,7 +78,7 @@ pub fn compare(before: &Path, after: &Path) -> Result<String, String> {
             .any(|bytes| bytes.contains(&0));
         let change = match (before_text, after_text) {
             (Ok(before_text), Ok(after_text)) if !contains_nul => {
-                compare_sources(&detector, relative, relative, before_text, after_text)?
+                compare_sources(relative, relative, before_text, after_text)?
                     .ok_or("unsupported language")
             }
             _ => Err("binary or non-UTF-8"),

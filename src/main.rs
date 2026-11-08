@@ -9,8 +9,6 @@ use std::{
     process::ExitCode,
 };
 
-use detection::LanguageDetector;
-
 use tree_sitter::{Language, Parser};
 
 const USAGE: &str = "usage: astsizediff [--] BEFORE AFTER
@@ -53,9 +51,7 @@ fn compare() -> Result<String, String> {
     }
     let before_source = read_source(before)?;
     let after_source = read_source(after)?;
-    let detector = detection::bundled()?;
     let delta = compare_sources(
-        &detector,
         before_name,
         after_name,
         before_source.as_deref(),
@@ -79,11 +75,13 @@ fn read_source(path: &Path) -> Result<Option<String>, String> {
     {
         return Ok(None);
     }
-    let source =
-        fs::read(path).map_err(|error| format!("cannot read '{}': {error}", path.display()))?;
-    let source = String::from_utf8(source)
-        .map_err(|error| format!("'{}' is not UTF-8 source: {error}", path.display()))?;
-    Ok(Some(source))
+    String::from_utf8(read_file(path)?)
+        .map(Some)
+        .map_err(|error| format!("'{}' is not UTF-8 source: {error}", path.display()))
+}
+
+fn read_file(path: &Path) -> Result<Vec<u8>, String> {
+    fs::read(path).map_err(|error| format!("cannot read '{}': {error}", path.display()))
 }
 
 fn count_nodes(source: Option<&str>, language: &Language) -> Result<usize, String> {
@@ -141,15 +139,13 @@ fn count_nodes(source: Option<&str>, language: &Language) -> Result<usize, Strin
 }
 
 fn compare_sources(
-    detector: &LanguageDetector,
     before_name: &Path,
     after_name: &Path,
     before_source: Option<&str>,
     after_source: Option<&str>,
 ) -> Result<Option<i128>, String> {
-    let before_language =
-        detection::detect(detector, before_name, before_source.unwrap_or_default());
-    let after_language = detection::detect(detector, after_name, after_source.unwrap_or_default());
+    let before_language = detection::detect(before_name, before_source.unwrap_or_default());
+    let after_language = detection::detect(after_name, after_source.unwrap_or_default());
     let Some(before_language) = before_language.or(after_language) else {
         return Ok(None);
     };

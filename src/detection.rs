@@ -1,36 +1,9 @@
 use std::path::Path;
 
-use crate::detection_rules::{RULES, Rule};
-use regex::Regex;
+use crate::detection_rules::RULES;
 use tree_sitter::Language;
 
-pub type LanguageDetector = Vec<Rule<Language, Regex>>;
-
-pub fn bundled() -> Result<LanguageDetector, String> {
-    RULES
-        .iter()
-        .map(|rule| {
-            let compile_regex = |pattern: Option<&str>| {
-                pattern
-                    .map(Regex::new)
-                    .transpose()
-                    .map_err(|error| format!("invalid detection regex: {error}"))
-            };
-            Ok(Rule {
-                file_types: rule.file_types,
-                language: rule.language.into(),
-                first_line: compile_regex(rule.first_line)?,
-                content: compile_regex(rule.content)?,
-            })
-        })
-        .collect()
-}
-
-pub fn detect<'a>(
-    detector: &'a LanguageDetector,
-    path: &Path,
-    source: &str,
-) -> Option<&'a Language> {
+pub fn detect(path: &Path, source: &str) -> Option<&'static Language> {
     // Preserve detection by extension even with a non-UTF-8 filename stem.
     let filename = path
         .file_name()
@@ -43,10 +16,23 @@ pub fn detect<'a>(
         .next()
         .unwrap_or("");
     // Filename matches outrank first-line matches; content breaks ties.
-    detector
+    RULES
         .iter()
         .filter_map(|candidate| {
-            let filename_rank = filename.and_then(|name| candidate.filename_rank(name));
+            // A file type matches the whole name or a suffix after a dot.
+            let filename_rank = filename.and_then(|filename| {
+                candidate
+                    .file_types
+                    .iter()
+                    .filter_map(|file_type| {
+                        let start = filename.len().checked_sub(file_type.len())?;
+                        let suffix = filename.get(start..)?;
+                        (suffix.eq_ignore_ascii_case(file_type)
+                            && (start == 0 || filename.as_bytes()[start - 1] == b'.'))
+                            .then_some((file_type.len(), suffix == *file_type))
+                    })
+                    .max()
+            });
             if filename_rank.is_none()
                 && !candidate
                     .first_line
@@ -65,24 +51,4 @@ pub fn detect<'a>(
         })
         .min_by_key(|(rank, _)| *rank)
         .map(|(_, language)| language)
-}
-
-impl Rule<Language, Regex> {
-    fn filename_rank(&self, filename: &str) -> Option<(usize, bool)> {
-        let lowercase = filename.to_ascii_lowercase();
-        self.file_types
-            .iter()
-            .filter_map(|file_type| {
-                let matches = |name: &str, suffix: &str| {
-                    name == suffix
-                        || name
-                            .strip_suffix(suffix)
-                            .is_some_and(|prefix| prefix.ends_with('.'))
-                };
-                let exact = matches(filename, file_type);
-                (exact || matches(&lowercase, &file_type.to_ascii_lowercase()))
-                    .then_some((file_type.len(), exact))
-            })
-            .max()
-    }
 }
