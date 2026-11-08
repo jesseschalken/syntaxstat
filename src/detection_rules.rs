@@ -97,7 +97,7 @@ rules! {
     tree_sitter_rust, ["rs"];
     tree_sitter_scala, ["scala", "sbt", "sc"], r#"^#!.*\b(?:scala|amm)\b"#;
     tree_sitter_solidity, ["sol"];
-    tree_sitter_toml_ng, ["toml"];
+    tree_sitter_toml_ng, ["toml", "Cargo.lock"];
     tree_sitter_toon, ["toon"];
     tree_sitter_xml::LANGUAGE_XML,
         [

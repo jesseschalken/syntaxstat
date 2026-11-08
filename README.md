@@ -111,6 +111,7 @@ Rakefile diff=astsizediff
 *.hrl diff=astsizediff
 *.zig diff=astsizediff
 *.toml diff=astsizediff
+Cargo.lock diff=astsizediff
 Dockerfile diff=astsizediff
 Containerfile diff=astsizediff
 *.f diff=astsizediff
@@ -263,7 +264,7 @@ error, with no partial report. Successful directory comparisons exit with 0.
 | `elixir` | `.ex`, `.exs` |
 | `erlang` | `.erl`, `.hrl`, `.escript` |
 | `zig` | `.zig` |
-| `toml` | `.toml` |
+| `toml` | `.toml`; `Cargo.lock` |
 | `dockerfile` | `.dockerfile`, `.docker`, `.container`; `Dockerfile`, `Containerfile` |
 | `fortran` | `.f`, `.for`, `.ftn`, `.f77`, `.f90`, `.f95`, `.f03`, `.f08`, `.f18` |
 | `matlab` | `.m` with MATLAB hints; Octave shebangs |
