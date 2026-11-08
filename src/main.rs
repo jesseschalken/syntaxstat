@@ -17,30 +17,7 @@ const USAGE: &str = "usage: astsizediff [--] BEFORE AFTER
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-fn compare() -> Result<String> {
-    let args: Vec<_> = env::args_os().skip(1).map(PathBuf::from).collect();
-    let args = match args.as_slice() {
-        [arg, rest @ ..] if arg == "--" => rest,
-        [arg, ..] if arg.to_string_lossy().starts_with('-') => return Err(
-            format!("unexpected option '{}'; {USAGE}", arg.to_string_lossy()).into()
-        ),
-        args => args,
-    };
-
-    let (before, after, before_name, after_name) = match args {
-        [before, after] => (before, after, before, after),
-        [path, before, _, _, after, _, _] => (before, after, path, path),
-        [path, before, _, _, after, _, _, new_path, _] => (before, after, path, new_path),
-        [path] => return Err(
-            format!(
-                "cannot compare unmerged path '{}' without before/after files",
-                path.display()
-            )
-            .into()
-        ),
-        _ => return Err(USAGE.into()),
-    };
-
+fn compare(before: &Path, after: &Path, before_name: &Path, after_name: &Path) -> Result<String> {
     let before_directory = before.is_dir();
     let _ = before_directory != after.is_dir()
         && return Err("both paths must be directories for a directory comparison".into());
@@ -257,6 +234,31 @@ fn main() -> Result<()> {
     if io::stdout().is_terminal() {
         let _ = anstyle_query::windows::enable_ansi_colors();
     }
-    io::stdout().lock().write_all(compare()?.as_bytes())?;
+
+    let args: Vec<_> = env::args_os().skip(1).map(PathBuf::from).collect();
+    let args = match args.as_slice() {
+        [arg, rest @ ..] if arg == "--" => rest,
+        [arg, ..] if arg.to_string_lossy().starts_with('-') => return Err(
+            format!("unexpected option '{}'; {USAGE}", arg.to_string_lossy()).into()
+        ),
+        args => args,
+    };
+    let (before, after, before_name, after_name) = match args {
+        [before, after] => (before, after, before, after),
+        [path, before, _, _, after, _, _] => (before, after, path, path),
+        [path, before, _, _, after, _, _, new_path, _] => (before, after, path, new_path),
+        [path] => return Err(
+            format!(
+                "cannot compare unmerged path '{}' without before/after files",
+                path.display()
+            )
+            .into()
+        ),
+        _ => return Err(USAGE.into()),
+    };
+
+    io::stdout()
+        .lock()
+        .write_all(compare(before, after, before_name, after_name)?.as_bytes())?;
     Ok(())
 }
