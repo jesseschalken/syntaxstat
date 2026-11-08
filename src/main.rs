@@ -155,24 +155,26 @@ fn files(root: &Path) -> Result<BTreeSet<PathBuf>> {
             let relative = relative.join(entry.file_name());
             let path = entry.path();
             let mut kind = entry.file_type()?;
-            if kind.is_dir() {
-                pending.push(relative);
-                continue;
-            }
-            let description = if kind.is_symlink() {
+            let symlink = kind.is_symlink();
+            if symlink {
                 // Git's --symlinks mode can link individual files to the worktree.
                 // Do not follow directory symlinks, which could create cycles.
                 kind = fs::metadata(&path)?.file_type();
-                if kind.is_dir() {
-                    continue;
+            }
+            if kind.is_dir() {
+                if !symlink {
+                    pending.push(relative);
                 }
-                "symlink target"
-            } else {
-                "filesystem entry"
-            };
+                continue;
+            }
             if !kind.is_file() {
                 // Avoid opening devices or FIFOs as if they were source files.
-                return Err(format!("unsupported {description}: '{}'", path.display()).into());
+                return Err(format!(
+                    "unsupported {}: '{}'",
+                    if symlink { "symlink target" } else { "filesystem entry" },
+                    path.display()
+                )
+                .into());
             }
             files.insert(relative);
         }
