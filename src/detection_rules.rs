@@ -72,6 +72,7 @@ rules! {
             "makefile", "Makefile", "MAKEFILE", "GNUmakefile", "mk", "mak", "dsp",
             "Makefile.am", "Makefile.in",
         ];
+    tree_sitter_md, ["md", "markdown", "mdown", "mdwn", "mkd", "mkdn", "mkdown", "mdtxt", "mdtext"];
     tree_sitter_matlab,
         ["m"],
         r#"^#!.*\boctave(?:-cli)?\b"#,

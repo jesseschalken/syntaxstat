@@ -112,6 +112,8 @@ Rakefile diff=astsizediff
 *.zig diff=astsizediff
 *.toml diff=astsizediff
 Cargo.lock diff=astsizediff
+*.md diff=astsizediff
+*.markdown diff=astsizediff
 Dockerfile diff=astsizediff
 Containerfile diff=astsizediff
 *.f diff=astsizediff
@@ -194,7 +196,7 @@ Example output:
  added.json   | +5
  changed.json | +2
  deleted.json | -5
- readme.md    | skipped (unsupported language)
+ readme.txt   | skipped (unsupported language)
  same.rs      | +0
  5 files changed, +2 nodes total (1 skipped)
 ```
@@ -227,6 +229,7 @@ error, with no partial report. Successful directory comparisons exit with 0.
 | `typescript` | `.ts`, `.mts`, `.cts` |
 | `tsx` | `.tsx` |
 | `json` | `.json` |
+| `markdown` | `.md`, `.markdown`, `.mdown`, `.mdwn`, `.mkd`, `.mkdn`, `.mkdown`, `.mdtxt`, `.mdtext` |
 | `c` | `.c`, `.h` |
 | `cpp` | `.cc`, `.cpp`, `.cxx`, `.c++`, `.hh`, `.hpp`, `.hxx`, `.h++`, `.C`, `.H` |
 | `go` | `.go` |
@@ -288,6 +291,10 @@ PHP includes its PHP/HTML grammar; shell scripts use the Bash grammar. SQL uses
 the `tree-sitter-sequel` grammar, and Terraform files use the HCL parser.
 Embedded JavaScript/CSS in HTML and shell commands in build files are not
 parsed separately.
+Markdown uses the block grammar. Inline syntax is not parsed separately, but
+its punctuation can affect counts. Fenced code, embedded HTML, and front matter
+are not parsed as separate languages. HTML comment-only blocks are excluded;
+inline comments and mixed HTML blocks can still affect counts.
 
 The grammars are compiled into the binary; no parser downloads are needed at
 runtime. TOON uses the [tree-sitter-toon grammar](https://github.com/3swordman/tree-sitter-toon)

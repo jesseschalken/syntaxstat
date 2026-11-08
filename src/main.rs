@@ -123,7 +123,17 @@ fn count_nodes(source: Option<&str>, language: &Language) -> Result<usize, Strin
         ) || (node.kind() == "prolog"
             && node
                 .children(&mut node.walk())
-                .all(|child| child.kind() == "Comment"));
+                .all(|child| child.kind() == "Comment"))
+            || (node.kind() == "html_block"
+                && source.get(node.byte_range()).is_some_and(|text| {
+                    text.trim_start()
+                        .strip_prefix("<!--")
+                        .is_some_and(|comment| {
+                            comment
+                                .find("-->")
+                                .is_none_or(|end| comment[end + 3..].trim().is_empty())
+                        })
+                }));
         if !is_comment {
             count += 1;
             if cursor.goto_first_child() {
