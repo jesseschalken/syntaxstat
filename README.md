@@ -387,6 +387,6 @@ For an offline build, run `cargo fetch --locked` while online first if
 dependencies are not cached.
 
 Edit the catalog in `src/detection_rules.rs` to customize filenames or
-detection hints. Each entry names a parser, its filename rules, and optional
-first-line and content regexes. Add the corresponding Cargo dependency when
-adding a parser, and rebuild to embed changes.
+detection hints. Each entry names a parser, slash-separated filename rules,
+and optional first-line and content regexes. Add the corresponding Cargo
+dependency when adding a parser, and rebuild to embed changes.
