@@ -84,7 +84,7 @@ fn count_nodes(source: Option<&str>, language: &Language) -> Result<usize, Box<d
     parser.set_language(language)?;
     let tree = parser
         .parse(source, None)
-        .ok_or_else(|| "could not parse source".to_owned())?;
+        .ok_or("could not parse source")?;
 
     // Skip entire comment subtrees, including documentation and reader comments.
     // A cursor traverses the tree without recursive Rust calls.

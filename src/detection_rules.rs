@@ -120,7 +120,7 @@ pub(crate) fn detect(path: &Path, source: &str) -> Option<&'static Language> {
     let filename = path
         .file_name()
         .and_then(OsStr::to_str)
-        .or_else(|| path.extension().and_then(OsStr::to_str))
+        .or(path.extension().and_then(OsStr::to_str))
         .unwrap_or_default();
     let first_line = source
         .strip_prefix('\u{feff}')
@@ -139,7 +139,7 @@ pub(crate) fn detect(path: &Path, source: &str) -> Option<&'static Language> {
                 .split_terminator('/')
                 .filter_map(|file_type| {
                     let (prefix, suffix) =
-                        filename.split_at_checked(filename.len().checked_sub(file_type.len())?)?;
+                        filename.split_at_checked(filename.len().saturating_sub(file_type.len()))?;
                     (suffix.eq_ignore_ascii_case(file_type)
                         && (prefix.is_empty() || prefix.ends_with('.')))
                     .then_some((file_type.len(), suffix == file_type))
