@@ -119,18 +119,19 @@ fn count_nodes(source: Option<&str>, language: &Language) -> Result<usize, Strin
                     .children(&mut node.walk())
                     .all(|child| child.kind() == "Comment"))
             || (kind == "html_block"
-                && source.get(node.byte_range()).is_some_and(|text| {
-                    text.trim_start()
-                        .strip_prefix("<!--")
-                        .is_some_and(|comment| {
-                            comment
-                                .split_once("-->")
-                                .is_none_or(|(_, rest)| rest.trim().is_empty())
-                        })
-                }));
-        count += (!is_comment) as usize;
-        if !is_comment && cursor.goto_first_child() {
-            continue;
+                && source
+                    .get(node.byte_range())
+                    .and_then(|text| text.trim_start().strip_prefix("<!--"))
+                    .is_some_and(|comment| {
+                        comment
+                            .split_once("-->")
+                            .is_none_or(|(_, rest)| rest.trim().is_empty())
+                    }));
+        if !is_comment {
+            count += 1;
+            if cursor.goto_first_child() {
+                continue;
+            }
         }
         while !cursor.goto_next_sibling() {
             if !cursor.goto_parent() {
@@ -206,18 +207,18 @@ fn files(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
 fn compare_directories(before: &Path, after: &Path) -> Result<String, String> {
     let before_files = files(before)?;
     let after_files = files(after)?;
-    let read = |root: &Path, files: &BTreeSet<PathBuf>, relative: &Path| {
-        files
-            .contains(relative)
-            .then(|| read_file(&root.join(relative)))
-            .transpose()
-    };
     let mut rows = Vec::new();
     let mut total = 0;
     let mut skipped = 0;
     for relative in before_files.union(&after_files) {
-        let before = read(before, &before_files, relative)?;
-        let after = read(after, &after_files, relative)?;
+        let read = |root: &Path, files: &BTreeSet<PathBuf>| {
+            files
+                .contains(relative)
+                .then(|| read_file(&root.join(relative)))
+                .transpose()
+        };
+        let before = read(before, &before_files)?;
+        let after = read(after, &after_files)?;
         if before == after {
             continue;
         }
@@ -267,18 +268,19 @@ fn compare_directories(before: &Path, after: &Path) -> Result<String, String> {
     for (name, value) in &rows {
         writeln!(output, " {name:width$} | {value}").unwrap();
     }
-    write!(
+    writeln!(
         output,
-        " {} file{} changed, {} nodes total",
+        " {} file{} changed, {} nodes total{}",
         rows.len(),
         if rows.len() == 1 { "" } else { "s" },
-        format_delta(total)
+        format_delta(total),
+        if skipped > 0 {
+            format!(" ({skipped} skipped)")
+        } else {
+            String::new()
+        }
     )
     .unwrap();
-    if skipped > 0 {
-        write!(output, " ({skipped} skipped)").unwrap();
-    }
-    output.push('\n');
     Ok(output)
 }
 

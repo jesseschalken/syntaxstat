@@ -1,4 +1,4 @@
-use std::{path::Path, sync::LazyLock};
+use std::{ffi::OsStr, path::Path, sync::LazyLock};
 
 use regex::Regex;
 use tree_sitter::Language;
@@ -10,9 +10,9 @@ macro_rules! rules {
         $(, content: $content:literal)?;
     )*) => {
         // Language, file types, first-line regex, content regex.
-        static RULES: LazyLock<Vec<(Language, Vec<&str>, Option<Regex>, Option<Regex>)>> = LazyLock::new(|| vec![$((
+        static RULES: LazyLock<Vec<(Language, &str, Option<Regex>, Option<Regex>)>> = LazyLock::new(|| vec![$((
             rules!(@language $language $($grammar)?).into(),
-            $file_types.split_terminator('/').collect(),
+            $file_types,
             rules!(@option $($first_line)?),
             rules!(@option $($content)?),
         )),*]);
@@ -119,8 +119,8 @@ pub(crate) fn detect(path: &Path, source: &str) -> Option<&'static Language> {
     // Preserve detection by extension even with a non-UTF-8 filename stem.
     let filename = path
         .file_name()
-        .and_then(|name| name.to_str())
-        .or_else(|| path.extension().and_then(|extension| extension.to_str()));
+        .and_then(OsStr::to_str)
+        .or_else(|| path.extension().and_then(OsStr::to_str));
     let first_line = source
         .strip_prefix('\u{feff}')
         .unwrap_or(source)
@@ -134,13 +134,13 @@ pub(crate) fn detect(path: &Path, source: &str) -> Option<&'static Language> {
             // A file type matches the whole name or a suffix after a dot.
             let filename_rank = filename.and_then(|filename| {
                 file_types
-                    .iter()
+                    .split_terminator('/')
                     .filter_map(|file_type| {
-                        let start = filename.len().checked_sub(file_type.len())?;
-                        let suffix = filename.get(start..)?;
+                        let (prefix, suffix) = filename
+                            .split_at_checked(filename.len().checked_sub(file_type.len())?)?;
                         (suffix.eq_ignore_ascii_case(file_type)
-                            && (start == 0 || filename.as_bytes()[start - 1] == b'.'))
-                            .then_some((file_type.len(), suffix == *file_type))
+                            && (prefix.is_empty() || prefix.ends_with('.')))
+                        .then_some((file_type.len(), suffix == file_type))
                     })
                     .max()
             });
