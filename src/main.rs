@@ -46,13 +46,16 @@ fn format_delta(delta: i128) -> String {
 fn read_source(path: &Path) -> Result<Option<String>> {
     // Git for Windows' shell can translate /dev/null to the NUL device.
     let name = path.as_os_str();
-    Ok(if path == "/dev/null"
-        || cfg!(windows) && (name.eq_ignore_ascii_case("nul") || name.eq_ignore_ascii_case("nul:"))
-    {
-        None
-    } else {
-        Some(String::from_utf8(fs::read(path)?)?)
-    })
+    Ok(
+        if path == "/dev/null"
+            || cfg!(windows)
+                && (name.eq_ignore_ascii_case("nul") || name.eq_ignore_ascii_case("nul:"))
+        {
+            None
+        } else {
+            Some(String::from_utf8(fs::read(path)?)?)
+        },
+    )
 }
 
 fn count_nodes(source: Option<&str>, language: &Language) -> Result<usize> {
@@ -61,9 +64,7 @@ fn count_nodes(source: Option<&str>, language: &Language) -> Result<usize> {
     };
     let mut parser = Parser::new();
     parser.set_language(language)?;
-    let tree = parser
-        .parse(source, None)
-        .ok_or("could not parse source")?;
+    let tree = parser.parse(source, None).ok_or("could not parse source")?;
 
     // Skip entire comment subtrees, including documentation and reader comments.
     // A cursor traverses the tree without recursive Rust calls.
@@ -148,7 +149,11 @@ fn files(root: &Path) -> Result<BTreeSet<PathBuf>> {
                 // Avoid opening devices or FIFOs as if they were source files.
                 return Err(format!(
                     "unsupported {}: '{}'",
-                    if symlink { "symlink target" } else { "filesystem entry" },
+                    if symlink {
+                        "symlink target"
+                    } else {
+                        "filesystem entry"
+                    },
                     path.display()
                 )
                 .into());
@@ -236,29 +241,13 @@ fn main() -> Result<()> {
     }
 
     let args: Vec<_> = env::args_os().skip(1).map(PathBuf::from).collect();
-    let args = match args.as_slice() {
-        [arg, rest @ ..] if arg == "--" => rest,
-        [arg, ..] if arg.to_string_lossy().starts_with('-') => return Err(
-            format!("unexpected option '{}'; {USAGE}", arg.to_string_lossy()).into()
-        ),
-        args => args,
-    };
-    let (before, after, before_name, after_name) = match args {
-        [before, after] => (before, after, before, after),
-        [path, before, _, _, after, _, _] => (before, after, path, path),
-        [path, before, _, _, after, _, _, new_path, _] => (before, after, path, new_path),
-        [path] => return Err(
-            format!(
-                "cannot compare unmerged path '{}' without before/after files",
-                path.display()
-            )
-            .into()
-        ),
-        _ => return Err(USAGE.into()),
+    let output = match &args[..] {
+        [before, after] => compare(before, after, before, after)?,
+        [path, before, _, _, after, _, _] => compare(before, after, path, path)?,
+        [path, before, _, _, after, _, _, new_path, _] => compare(before, after, path, new_path)?,
+        _ => return Ok(eprintln!("{}", USAGE)),
     };
 
-    io::stdout()
-        .lock()
-        .write_all(compare(before, after, before_name, after_name)?.as_bytes())?;
+    print!("{}", output);
     Ok(())
 }
