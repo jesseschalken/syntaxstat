@@ -15,21 +15,19 @@ const USAGE: &str = "usage: astsizediff [--] BEFORE AFTER
        astsizediff [--] PATH OLD_FILE OLD_HEX OLD_MODE NEW_FILE NEW_HEX NEW_MODE [NEW_PATH RENAME_INFO]";
 
 fn compare() -> Result<String, String> {
-    let mut args = env::args_os().skip(1).peekable();
-    if args.peek().is_some_and(|arg| arg == "--") {
-        args.next();
-    } else if let Some(arg) = args
-        .peek()
-        .filter(|arg| arg.to_string_lossy().starts_with('-'))
-    {
-        return Err(format!(
-            "unexpected option '{}'; {USAGE}",
-            arg.to_string_lossy()
-        ));
-    }
+    let args: Vec<PathBuf> = env::args_os().skip(1).map(PathBuf::from).collect();
+    let args = match args.as_slice() {
+        [arg, rest @ ..] if arg == Path::new("--") => rest,
+        [arg, ..] if arg.to_string_lossy().starts_with('-') => {
+            return Err(format!(
+                "unexpected option '{}'; {USAGE}",
+                arg.to_string_lossy()
+            ));
+        }
+        args => args,
+    };
 
-    let paths: Vec<PathBuf> = args.map(PathBuf::from).collect();
-    let (before, after, before_name, after_name) = match paths.as_slice() {
+    let (before, after, before_name, after_name) = match args {
         [before, after] => (before, after, before, after),
         [path, before, _, _, after, _, _] => (before, after, path, path),
         [path, before, _, _, after, _, _, new_path, _] => (before, after, path, new_path),
@@ -108,31 +106,18 @@ fn count_nodes(source: Option<&str>, language: &Language) -> Result<usize, Strin
     let mut count = 0;
     loop {
         let node = cursor.node();
-        let is_comment = matches!(
-            node.kind(),
-            "comment"
-                | "line_comment"
-                | "block_comment"
-                | "multiline_comment"
-                | "documentation_comment"
-                | "documentation_block_comment"
-                | "bracket_comment"
-                | "js_comment"
-                | "inline_preproc_comment"
-                | "multiline_preproc_comment"
-                | "pod"
-                | "marginalia"
-                | "html_comment"
-                | "xml_comment"
-                | "Comment"
-                | "haddock"
-                | "xml_doc"
-                | "dis_expr"
-        ) || (node.kind() == "prolog"
-            && node
-                .children(&mut node.walk())
-                .all(|child| child.kind() == "Comment"))
-            || (node.kind() == "html_block"
+        let kind = node.kind();
+        // SQL's COMMENT keyword is code, even though its node has this suffix.
+        let is_comment = (kind.ends_with("_comment") && kind != "keyword_comment")
+            || matches!(
+                kind,
+                "comment" | "pod" | "marginalia" | "Comment" | "haddock" | "xml_doc" | "dis_expr"
+            )
+            || (kind == "prolog"
+                && node
+                    .children(&mut node.walk())
+                    .all(|child| child.kind() == "Comment"))
+            || (kind == "html_block"
                 && source.get(node.byte_range()).is_some_and(|text| {
                     text.trim_start()
                         .strip_prefix("<!--")
@@ -142,11 +127,9 @@ fn count_nodes(source: Option<&str>, language: &Language) -> Result<usize, Strin
                                 .is_none_or(|end| comment[end + 3..].trim().is_empty())
                         })
                 }));
-        if !is_comment {
-            count += 1;
-            if cursor.goto_first_child() {
-                continue;
-            }
+        count += (!is_comment) as usize;
+        if !is_comment && cursor.goto_first_child() {
+            continue;
         }
         while !cursor.goto_next_sibling() {
             if !cursor.goto_parent() {
@@ -180,16 +163,15 @@ fn main() -> ExitCode {
     if io::stdout().is_terminal() {
         let _ = anstyle_query::windows::enable_ansi_colors();
     }
-    match compare().and_then(|output| {
+    if let Err(error) = compare().and_then(|output| {
         io::stdout()
             .lock()
             .write_all(output.as_bytes())
             .map_err(|error| format!("cannot write output: {error}"))
     }) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            eprintln!("astsizediff: {error}");
-            ExitCode::from(2)
-        }
+        eprintln!("astsizediff: {error}");
+        ExitCode::from(2)
+    } else {
+        ExitCode::SUCCESS
     }
 }

@@ -70,14 +70,16 @@ pub fn compare(before: &Path, after: &Path) -> Result<String, String> {
         if before == after {
             continue;
         }
-        let before_text = before.as_deref().map(std::str::from_utf8).transpose();
-        let after_text = after.as_deref().map(std::str::from_utf8).transpose();
-        let contains_nul = before
-            .iter()
-            .chain(after.iter())
-            .any(|bytes| bytes.contains(&0));
-        let change = match (before_text, after_text) {
-            (Ok(before_text), Ok(after_text)) if !contains_nul => {
+        let change = match (
+            before.as_deref().map(std::str::from_utf8).transpose(),
+            after.as_deref().map(std::str::from_utf8).transpose(),
+        ) {
+            (Ok(before_text), Ok(after_text))
+                if !before_text
+                    .into_iter()
+                    .chain(after_text)
+                    .any(|s| s.contains('\0')) =>
+            {
                 compare_sources(relative, relative, before_text, after_text)?
                     .ok_or("unsupported language")
             }
@@ -96,12 +98,14 @@ pub fn compare(before: &Path, after: &Path) -> Result<String, String> {
         let name = relative
             .to_string_lossy()
             .replace(std::path::MAIN_SEPARATOR, "/");
-        let name = if name.chars().any(char::is_control) {
-            format!("{name:?}")
-        } else {
-            name
-        };
-        rows.push((name, value));
+        rows.push((
+            if name.chars().any(char::is_control) {
+                format!("{name:?}")
+            } else {
+                name
+            },
+            value,
+        ));
     }
     rows.sort_by(|a, b| a.0.cmp(&b.0));
     let width = rows
