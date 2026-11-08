@@ -688,9 +688,9 @@ dependencies = [
 
 [[package]]
 name = "tree-sitter-toon"
-version = "0.1.3"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dc081d43cecd323292ad1ad4d94c214e6abf71148aa1fbf6c479e26eb3cac0a6"
+checksum = "af4cd413cd0ba961a40ebb6d353098c3e92aa5728280922c2898830c9a7ad8b2"
 dependencies = [
  "cc",
  "tree-sitter-language",
