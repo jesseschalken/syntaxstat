@@ -112,15 +112,19 @@ fn compare_sources(
     before_source: Option<&str>,
     after_source: Option<&str>,
 ) -> Result<Option<i128>> {
-    let before_language = detection_rules::detect(before_name, before_source.unwrap_or_default());
+    let before_language = detection_rules::detect(before_name, before_source.unwrap_or_default())?;
     let Some(after_language) =
-        detection_rules::detect(after_name, after_source.unwrap_or_default()).or(before_language)
+        detection_rules::detect(after_name, after_source.unwrap_or_default())?
+            .or(before_language.clone())
     else {
         return Ok(None);
     };
-    let before = count_nodes(before_source, before_language.unwrap_or(after_language))?;
+    let before = count_nodes(
+        before_source,
+        before_language.as_ref().unwrap_or(&after_language),
+    )?;
     Ok(Some(
-        count_nodes(after_source, after_language)? as i128 - before as i128,
+        count_nodes(after_source, &after_language)? as i128 - before as i128,
     ))
 }
 

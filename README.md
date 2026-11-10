@@ -138,9 +138,7 @@ Git's supplied files, because its temporary filenames may have no useful
 extension. Renames across supported file types use the corresponding grammar
 for each side.
 
-Extensionless scripts can be identified by an interpreter shebang on their
-first line. Custom naming conventions and detection hints can be added to
-the catalog in `src/detection_rules.rs`; rebuild after editing it.
+Language detection uses the `linguist` crate and the repository path together with the supplied file contents.
 
 ## Compare files directly
 
@@ -212,8 +210,7 @@ deletion and an addition; no rename detection is performed.
 Changed unsupported files, files containing NUL bytes, and files that are not
 UTF-8 are listed as skipped. The total is the sum of the reported signed node
 deltas and excludes skipped files. The file count includes every listed path.
-Limit Git's pathspec to the languages you want to count, or update the detection
-rules for additional filename conventions.
+Limit Git's pathspec to the languages you want to count, or add parser mappings for additional languages.
 
 Traversal includes nested and hidden directories without applying ignore rules.
 File symlinks are followed, including the worktree links created by Git's
@@ -305,35 +302,7 @@ text in string values is counted as data.
 
 ## Language detection
 
-The catalog in `src/detection_rules.rs` associates each bundled parser with
-its filenames, first-line regex, and content regex, in that order. It incorporates
-the rules from the locked grammars and the project's additional aliases and hints.
-The rules are compiled into the binary; no metadata or grammars are loaded from
-disk at runtime. When updating grammar dependencies, update the catalog
-manually if their detection rules have changed.
-
-Selection uses this order:
-
-1. Match the logical filename against `file-types`, preferring the longest
-   dot-separated suffix or whole filename, then an exact-case match.
-2. If multiple grammars match, apply their `content-regex` rules. Prefer a
-   longer regex match, then a grammar without a content rule, then a rule that
-   did not match. Equal scores use catalog order.
-3. If the filename is unrecognized, try `first-line-regex` rules. These recognize
-   supported interpreter shebangs, XML declarations, and YAML version directives.
-
-For example, an extensionless script beginning with `#!/usr/bin/env python3`
-selects Python. A `.h` header defaults to C, with C++ selected when content
-matches `namespace`, `template`, `class`, or `std::`. These are heuristics,
-customizable in `src/detection_rules.rs`. Arbitrary source text without a
-matching filename or first line is not classified.
-
-Shared `.h` headers also select Objective-C for `@interface`, `@protocol`,
-`@class`, or `#import` hints. `.m` defaults to Objective-C; MATLAB function/class definitions,
-percent comments, assignments, and common script forms select MATLAB instead.
-These rules are heuristics and can be customized in `src/detection_rules.rs`.
-Objective-C++ (`.mm`) is unsupported. Whole build filenames such as
-`CMakeLists.txt`, `Makefile`, and `Gemfile` work in nested directories too.
+The `linguist` crate identifies languages from filenames, extensions, modelines, and content heuristics. When detection returns multiple candidates, the first is used. The mapping in `src/detection_rules.rs` selects a bundled tree-sitter grammar; a detected language without a mapping is unsupported. Linguist does not use shebangs for detection. Its language definitions are embedded in the binary.
 
 When used by Git, filename rules use the original repository names, and content
 rules use the actual before/after files. Neither content detection nor parsing
@@ -386,7 +355,4 @@ cargo clippy --all-targets --locked -- -D warnings
 For an offline build, run `cargo fetch --locked` while online first if
 dependencies are not cached.
 
-Edit the catalog in `src/detection_rules.rs` to customize filenames or
-detection hints. Each entry names a parser, slash-separated filename rules,
-and optional first-line and content regexes. Add the corresponding Cargo
-dependency when adding a parser, and rebuild to embed changes.
+Update the language-to-parser mapping in `src/detection_rules.rs` and add the corresponding Cargo dependency to support another detected language.
