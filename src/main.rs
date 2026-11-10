@@ -6,7 +6,8 @@ use std::{
     error::Error,
     fmt::Write as _,
     fs,
-    io::{self, IsTerminal, Write},
+    io::{self, IsTerminal},
+    iter::from_fn,
     path::{Path, PathBuf},
 };
 
@@ -123,45 +124,29 @@ fn compare_sources(
     ))
 }
 
-fn files(root: &Path) -> Result<BTreeSet<PathBuf>> {
-    let mut files = BTreeSet::new();
-    let mut pending = vec![PathBuf::new()];
-    while let Some(relative) = pending.pop() {
-        let directory = root.join(&relative);
-        for entry in fs::read_dir(&directory)? {
-            let entry = entry?;
-            let relative = relative.join(entry.file_name());
-            let path = entry.path();
-            let mut kind = entry.file_type()?;
-            let symlink = kind.is_symlink();
-            if symlink {
-                // Git's --symlinks mode can link individual files to the worktree.
-                // Do not follow directory symlinks, which could create cycles.
-                kind = fs::metadata(&path)?.file_type();
-            }
-            if kind.is_dir() {
-                if !symlink {
-                    pending.push(relative);
-                }
-                continue;
-            }
-            if !kind.is_file() {
-                // Avoid opening devices or FIFOs as if they were source files.
-                return Err(format!(
-                    "unsupported {}: '{}'",
-                    if symlink {
-                        "symlink target"
+fn read_dir_recursive(root: &Path) -> io::Result<impl Iterator<Item = io::Result<PathBuf>>> {
+    let mut stack = vec![(PathBuf::new(), root.read_dir()?)];
+    let mut next = move || {
+        while let Some((relative, entries)) = stack.last_mut() {
+            match entries.next().transpose()? {
+                Some(entry) => {
+                    let path = relative.join(entry.file_name());
+                    if entry.file_type()?.is_dir() {
+                        stack.push((path, entry.path().read_dir()?));
                     } else {
-                        "filesystem entry"
-                    },
-                    path.display()
-                )
-                .into());
+                        return Ok(Some(path));
+                    }
+                }
+                None => drop(stack.pop()),
             }
-            files.insert(relative);
         }
-    }
-    Ok(files)
+        Ok(None)
+    };
+    Ok(from_fn(move || next().transpose()))
+}
+
+fn files(root: &Path) -> Result<BTreeSet<PathBuf>> {
+    Ok(read_dir_recursive(root)?.collect::<io::Result<_>>()?)
 }
 
 fn compare_directories(before: &Path, after: &Path) -> Result<String> {
@@ -172,15 +157,23 @@ fn compare_directories(before: &Path, after: &Path) -> Result<String> {
     let mut total = 0;
     let mut skipped = 0;
     for relative in before_files.union(&after_files) {
-        let before = before_files
-            .contains(relative)
-            .then(|| fs::read(before.join(relative)))
-            .transpose()?;
-        let after = after_files
-            .contains(relative)
-            .then(|| fs::read(after.join(relative)))
-            .transpose()?;
-        if before == after {
+        let paths = [
+            before_files
+                .contains(relative)
+                .then(|| before.join(relative)),
+            after_files.contains(relative).then(|| after.join(relative)),
+        ];
+        let mut unsupported = false;
+        for path in paths.iter().flatten() {
+            unsupported |= !fs::metadata(path)?.is_file();
+        }
+        let [before, after] = if unsupported {
+            [None, None]
+        } else {
+            let [before, after] = paths.map(|path| path.map(fs::read).transpose());
+            [before?, after?]
+        };
+        if !unsupported && before == after {
             continue;
         }
         let mut name = relative
@@ -192,7 +185,9 @@ fn compare_directories(before: &Path, after: &Path) -> Result<String> {
         width = width.max(name.chars().count());
         rows.push((
             name,
-            match if let [Ok(before_text), Ok(after_text)] = [before.as_deref(), after.as_deref()]
+            match if unsupported {
+                Err("unsupported file type")
+            } else if let [Ok(before_text), Ok(after_text)] = [before.as_deref(), after.as_deref()]
                 .map(|bytes| bytes.map(std::str::from_utf8).transpose())
                 && !before_text
                     .into_iter()
