@@ -55,7 +55,7 @@ tree-sitter-hcl = "1.1.0"
 tree-sitter-nix = "0.3.0"
 tree-sitter-solidity = "1.2.13"
 tree-sitter-proto = "0.6.0"
-linguist = { git = "https://github.com/jesseschalken/linguist", rev = "98aaa1174f990cee6a34f5560b711ea418e28533" }
+linguist = { git = "https://github.com/jesseschalken/linguist", rev = "1de2c3f8a56fc088b8595db6e5637fc1e6be33d6" }
 similar = "3.2.1"
 
 [target.'cfg(windows)'.dependencies]

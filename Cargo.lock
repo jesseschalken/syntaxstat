@@ -167,7 +167,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 [[package]]
 name = "linguist"
 version = "0.1.17"
-source = "git+https://github.com/jesseschalken/linguist?rev=98aaa1174f990cee6a34f5560b711ea418e28533#98aaa1174f990cee6a34f5560b711ea418e28533"
+source = "git+https://github.com/jesseschalken/linguist?rev=1de2c3f8a56fc088b8595db6e5637fc1e6be33d6#1de2c3f8a56fc088b8595db6e5637fc1e6be33d6"
 dependencies = [
  "fancy-regex",
  "linguist-types",
@@ -179,7 +179,7 @@ dependencies = [
 [[package]]
 name = "linguist-types"
 version = "0.1.3"
-source = "git+https://github.com/jesseschalken/linguist?rev=98aaa1174f990cee6a34f5560b711ea418e28533#98aaa1174f990cee6a34f5560b711ea418e28533"
+source = "git+https://github.com/jesseschalken/linguist?rev=1de2c3f8a56fc088b8595db6e5637fc1e6be33d6#1de2c3f8a56fc088b8595db6e5637fc1e6be33d6"
 dependencies = [
  "serde",
 ]
