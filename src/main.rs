@@ -1,131 +1,228 @@
 mod detection_rules;
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet, HashSet},
     env,
     error::Error,
     fmt::Write as _,
     fs,
-    io::{self, IsTerminal},
+    hash::{DefaultHasher, Hash, Hasher},
+    io::{self, IsTerminal, Read},
     iter::from_fn,
     path::{Path, PathBuf},
 };
 
-use tree_sitter::{Language, Parser};
+use tree_sitter::{Language, Node, Parser};
 
-const USAGE: &str = "usage: astsizediff [--] BEFORE AFTER
-       astsizediff [--] PATH OLD_FILE OLD_HEX OLD_MODE NEW_FILE NEW_HEX NEW_MODE [NEW_PATH RENAME_INFO]";
+const USAGE: &str = "usage: astsizediff [--summary | --oneline] [--net] [--] [PATH [PATH]]
+       astsizediff [OPTIONS] [--] PATH OLD_FILE OLD_HEX OLD_MODE NEW_FILE NEW_HEX NEW_MODE [NEW_PATH RENAME_INFO]";
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-fn compare(before: &Path, after: &Path, before_name: &Path, after_name: &Path) -> Result<String> {
-    let before_directory = before.is_dir();
-    let _ = before_directory != after.is_dir()
-        && return Err("both paths must be directories for a directory comparison".into());
-    if before_directory {
-        return compare_directories(before, after);
-    }
-    compare_sources(
-        before_name,
-        after_name,
-        read_source(before)?.as_deref(),
-        read_source(after)?.as_deref(),
-    )
-    .map(|delta| delta.map_or("~unsupported file type~".into(), format_delta) + "\n")
+#[derive(Clone)]
+enum Source {
+    File(PathBuf),
+    Stdin,
 }
 
-fn format_delta(delta: i128) -> String {
-    if delta == 0 {
-        "0".into()
-    } else if io::stdout().is_terminal() {
-        format!("\x1b[{}m{delta:+}\x1b[0m", 31 + (delta > 0) as u8)
-    } else {
-        format!("{delta:+}")
+impl Source {
+    /// Reads the contents, or returns `None` for something other than a regular file.
+    fn load(&self) -> Result<Option<Vec<u8>>> {
+        Ok(match self {
+            Source::Stdin => {
+                let mut bytes = Vec::new();
+                io::stdin().read_to_end(&mut bytes)?;
+                Some(bytes)
+            }
+            Source::File(path) => fs::metadata(path)?
+                .is_file()
+                .then(|| fs::read(path))
+                .transpose()?,
+        })
+    }
+
+    fn is_dir(&self) -> bool {
+        matches!(self, Source::File(path) if path.is_dir())
     }
 }
 
-fn read_source(path: &Path) -> Result<Option<String>> {
+/// Whether the path stands for a missing file, as Git passes for added and deleted files.
+fn is_null(path: &Path) -> bool {
     // Git for Windows' shell can translate /dev/null to the NUL device.
     let name = path.as_os_str();
-    Ok(
-        if path == "/dev/null"
-            || cfg!(windows)
-                && (name.eq_ignore_ascii_case("nul") || name.eq_ignore_ascii_case("nul:"))
-        {
-            None
-        } else {
-            Some(String::from_utf8(fs::read(path)?)?)
-        },
-    )
+    path == "/dev/null"
+        || cfg!(windows) && (name.eq_ignore_ascii_case("nul") || name.eq_ignore_ascii_case("nul:"))
 }
 
-fn count_nodes(source: Option<&str>, language: &Language) -> Result<usize> {
-    let Some(source) = source else {
-        return Ok(0);
-    };
+#[derive(Default, Clone, Copy)]
+struct Delta {
+    added: u64,
+    removed: u64,
+}
+
+struct Format {
+    /// Print plain node counts rather than changes.
+    count: bool,
+    net: bool,
+    color: bool,
+}
+
+impl Format {
+    fn value(&self, value: Option<Delta>) -> String {
+        let Some(Delta { added, removed }) = value else {
+            return "<unsupported>".into();
+        };
+        if self.count {
+            return added.to_string();
+        }
+        let paint = |sign: char, amount: u64, color: u8| {
+            if self.color {
+                format!("\x1b[{color}m{sign}{amount}\x1b[0m")
+            } else {
+                format!("{sign}{amount}")
+            }
+        };
+        let mut parts = Vec::new();
+        if self.net {
+            if added > removed {
+                parts.push(paint('+', added - removed, 32));
+            } else if removed > added {
+                parts.push(paint('-', removed - added, 31));
+            }
+        } else {
+            if added > 0 {
+                parts.push(paint('+', added, 32));
+            }
+            if removed > 0 {
+                parts.push(paint('-', removed, 31));
+            }
+        }
+        if parts.is_empty() {
+            "0".into()
+        } else {
+            parts.join(" ")
+        }
+    }
+}
+
+fn is_comment(node: Node, source: &str) -> bool {
+    let kind = node.kind();
+    // SQL's COMMENT keyword is code, even though its node has this suffix.
+    kind.ends_with("_comment") && kind != "keyword_comment"
+        || matches!(
+            kind,
+            "comment" | "pod" | "marginalia" | "Comment" | "haddock" | "xml_doc" | "dis_expr"
+        )
+        || kind == "prolog"
+            && node
+                .children(&mut node.walk())
+                .all(|child| child.kind() == "Comment")
+        || kind == "html_block"
+            && source.get(node.byte_range()).is_some_and(|text| {
+                let text = text.trim_start();
+                text.starts_with("<!--")
+                    && text
+                        .split_once("-->")
+                        .is_none_or(|(_, rest)| rest.trim().is_empty())
+            })
+}
+
+/// The text of a node excluding its children. Whitespace between children is ignored.
+fn own_text(node: Node, source: &str) -> String {
+    if node.child_count() == 0 {
+        return source.get(node.byte_range()).unwrap_or_default().into();
+    }
+    let mut text = String::new();
+    let mut start = node.start_byte();
+    for child in node.children(&mut node.walk()) {
+        text.push_str(source.get(start..child.start_byte()).unwrap_or_default());
+        start = start.max(child.end_byte());
+    }
+    text.push_str(source.get(start..node.end_byte()).unwrap_or_default());
+    text.retain(|c| !c.is_whitespace());
+    text
+}
+
+fn hash(value: impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Identifies each node by its position in the tree and its own contents. Comments are skipped.
+fn node_hashes(source: &str, language: &Language) -> Result<HashSet<u64>> {
     let mut parser = Parser::new();
     parser.set_language(language)?;
     let tree = parser.parse(source, None).ok_or("could not parse source")?;
 
-    // Skip entire comment subtrees, including documentation and reader comments.
-    // A cursor traverses the tree without recursive Rust calls.
+    // A cursor traverses the tree without recursive Rust calls. Each stack entry holds
+    // the position of a parent and the number of its children seen so far.
     let mut cursor = tree.walk();
-    let mut count = 0;
+    let mut stack = vec![(0, 0u32)];
+    let mut hashes = HashSet::new();
     loop {
         let node = cursor.node();
-        let kind = node.kind();
-        // SQL's COMMENT keyword is code, even though its node has this suffix.
-        let is_comment = kind.ends_with("_comment") && kind != "keyword_comment"
-            || matches!(
-                kind,
-                "comment" | "pod" | "marginalia" | "Comment" | "haddock" | "xml_doc" | "dis_expr"
-            )
-            || kind == "prolog"
-                && node
-                    .children(&mut node.walk())
-                    .all(|child| child.kind() == "Comment")
-            || kind == "html_block"
-                && source.get(node.byte_range()).is_some_and(|text| {
-                    let text = text.trim_start();
-                    text.starts_with("<!--")
-                        && text
-                            .split_once("-->")
-                            .is_none_or(|(_, rest)| rest.trim().is_empty())
-                });
-        if !is_comment {
-            count += 1;
+        if !is_comment(node, source) {
+            let parent = stack.last_mut().ok_or("unbalanced traversal")?;
+            let position = hash(*parent);
+            parent.1 += 1;
+            hashes.insert(hash((position, node.kind(), own_text(node, source))));
             if cursor.goto_first_child() {
+                stack.push((position, 0));
                 continue;
             }
         }
         while !cursor.goto_next_sibling() {
             if !cursor.goto_parent() {
-                return Ok(count);
+                return Ok(hashes);
             }
+            stack.pop();
         }
     }
 }
 
-fn compare_sources(
-    before_name: &Path,
-    after_name: &Path,
-    before_source: Option<&str>,
-    after_source: Option<&str>,
-) -> Result<Option<i128>> {
-    let before_language = detection_rules::detect(before_name, before_source.unwrap_or_default())?;
-    let Some(after_language) =
-        detection_rules::detect(after_name, after_source.unwrap_or_default())?
-            .or(before_language.clone())
-    else {
+/// A file being compared: its name for language detection, and its contents if it is a
+/// regular file.
+type Side<'a> = Option<(&'a Path, Option<Vec<u8>>)>;
+
+/// Returns `None` if the file is unsupported, or `Some(None)` if it is missing.
+fn load_text(side: Side<'_>) -> Option<Option<(&Path, String)>> {
+    let Some((name, bytes)) = side else {
+        return Some(None);
+    };
+    let text = String::from_utf8(bytes?)
+        .ok()
+        .filter(|s| !s.contains('\0'))?;
+    Some(Some((name, text)))
+}
+
+fn measure(before: Side, after: Side) -> Result<Option<Delta>> {
+    let (Some(before), Some(after)) = (load_text(before), load_text(after)) else {
         return Ok(None);
     };
-    let before = count_nodes(
-        before_source,
-        before_language.as_ref().unwrap_or(&after_language),
-    )?;
-    Ok(Some(
-        count_nodes(after_source, &after_language)? as i128 - before as i128,
-    ))
+    let detect = |side: &Option<(&Path, String)>| -> Result<Option<Language>> {
+        Ok(match side {
+            Some((name, text)) => detection_rules::detect(name, text)?,
+            None => None,
+        })
+    };
+    let (before_language, after_language) = (detect(&before)?, detect(&after)?);
+    let Some(after_language) = after_language.or(before_language.clone()) else {
+        return Ok(None);
+    };
+    let before_language = before_language.unwrap_or(after_language.clone());
+    let before = match before {
+        Some((_, text)) => node_hashes(&text, &before_language)?,
+        None => HashSet::new(),
+    };
+    let after = match after {
+        Some((_, text)) => node_hashes(&text, &after_language)?,
+        None => HashSet::new(),
+    };
+    Ok(Some(Delta {
+        added: after.difference(&before).count() as u64,
+        removed: before.difference(&after).count() as u64,
+    }))
 }
 
 fn read_dir_recursive(root: &Path) -> io::Result<impl Iterator<Item = io::Result<PathBuf>>> {
@@ -149,104 +246,173 @@ fn read_dir_recursive(root: &Path) -> io::Result<impl Iterator<Item = io::Result
     Ok(from_fn(move || next().transpose()))
 }
 
-fn files(root: &Path) -> Result<BTreeSet<PathBuf>> {
-    Ok(read_dir_recursive(root)?.collect::<io::Result<_>>()?)
+/// The files of a directory, or a virtual directory holding only the given file under `name`.
+fn listing(source: &Source, name: &Path) -> Result<BTreeMap<PathBuf, Source>> {
+    Ok(match source {
+        Source::File(path) if is_null(path) => BTreeMap::new(),
+        Source::File(path) if path.is_dir() => read_dir_recursive(path)?
+            .map(|relative| {
+                relative.map(|relative| {
+                    let file = Source::File(path.join(&relative));
+                    (relative, file)
+                })
+            })
+            .collect::<io::Result<_>>()?,
+        _ => BTreeMap::from([(name.to_owned(), source.clone())]),
+    })
 }
 
-fn compare_directories(before: &Path, after: &Path) -> Result<String> {
-    let before_files = files(before)?;
-    let after_files = files(after)?;
+fn display_name(path: &Path) -> String {
+    let name = path
+        .to_string_lossy()
+        .replace(std::path::MAIN_SEPARATOR, "/");
+    if name.chars().any(char::is_control) {
+        format!("{name:?}")
+    } else {
+        name
+    }
+}
+
+fn compare_listings(
+    before: &BTreeMap<PathBuf, Source>,
+    after: &BTreeMap<PathBuf, Source>,
+    format: &Format,
+    oneline: bool,
+) -> Result<String> {
     let mut rows = Vec::new();
-    let mut width = 0;
-    let mut total = 0;
-    let mut skipped = 0;
-    for relative in before_files.union(&after_files) {
-        let paths = [
-            before_files
-                .contains(relative)
-                .then(|| before.join(relative)),
-            after_files.contains(relative).then(|| after.join(relative)),
-        ];
-        let mut unsupported = false;
-        for path in paths.iter().flatten() {
-            unsupported |= !fs::metadata(path)?.is_file();
-        }
-        let [before, after] = if unsupported {
-            [None, None]
-        } else {
-            let [before, after] = paths.map(|path| path.map(fs::read).transpose());
-            [before?, after?]
+    let mut total = Delta::default();
+    let mut supported = false;
+    for relative in before.keys().chain(after.keys()).collect::<BTreeSet<_>>() {
+        let load = |files: &BTreeMap<PathBuf, Source>| -> Result<Side> {
+            Ok(match files.get(relative) {
+                Some(source) => Some((relative.as_path(), source.load()?)),
+                None => None,
+            })
         };
-        if !unsupported && before == after {
+        let (before, after) = (load(before)?, load(after)?);
+        if let (Some((_, Some(before))), Some((_, Some(after)))) = (&before, &after)
+            && before == after
+        {
             continue;
         }
-        let mut name = relative
-            .to_string_lossy()
-            .replace(std::path::MAIN_SEPARATOR, "/");
-        if name.chars().any(char::is_control) {
-            name = format!("{name:?}");
+        let value = measure(before, after)?;
+        if let Some(delta) = value {
+            supported = true;
+            total.added += delta.added;
+            total.removed += delta.removed;
         }
-        width = width.max(name.chars().count());
-        rows.push((
-            name,
-            match if unsupported {
-                Err("unsupported file type")
-            } else if let [Ok(before_text), Ok(after_text)] = [before.as_deref(), after.as_deref()]
-                .map(|bytes| bytes.map(std::str::from_utf8).transpose())
-                && !before_text
-                    .into_iter()
-                    .chain(after_text)
-                    .any(|s| s.contains('\0'))
-            {
-                compare_sources(relative, relative, before_text, after_text)?
-                    .ok_or("unsupported language")
-            } else {
-                Err("binary or non-UTF-8")
-            } {
-                Ok(delta) => {
-                    total += delta;
-                    format_delta(delta)
-                }
-                Err(reason) => {
-                    skipped += 1;
-                    format!("skipped ({reason})")
-                }
-            },
-        ));
+        rows.push((display_name(relative), format.value(value)));
     }
+    let total = format.value((supported || rows.is_empty()).then_some(total));
+    if oneline {
+        return Ok(total + "\n");
+    }
+    let width = rows.iter().map(|(name, _)| name.chars().count()).max();
     let mut output = String::new();
     for (name, value) in &rows {
-        writeln!(output, " {name:width$} | {value}")?;
+        writeln!(
+            output,
+            "{name:width$} | {value}",
+            width = width.unwrap_or(0)
+        )?;
     }
     writeln!(
         output,
-        " {} file{} changed, {} nodes total{}",
+        "{} {}file{}, {total} nodes total",
         rows.len(),
+        if format.count { "" } else { "changed " },
         if rows.len() == 1 { "" } else { "s" },
-        format_delta(total),
-        if skipped > 0 {
-            format!(" ({skipped} skipped)")
-        } else {
-            String::new()
-        }
     )?;
     Ok(output)
 }
 
+fn usage() -> Result<()> {
+    eprintln!("{USAGE}");
+    std::process::exit(2);
+}
+
 fn main() -> Result<()> {
+    let color = io::stdout().is_terminal();
     #[cfg(windows)]
-    if io::stdout().is_terminal() {
+    if color {
         let _ = anstyle_query::windows::enable_ansi_colors();
     }
 
-    let args: Vec<_> = env::args_os().skip(1).map(PathBuf::from).collect();
-    let output = match &args[..] {
-        [before, after] => compare(before, after, before, after)?,
-        [path, before, _, _, after, _, _] => compare(before, after, path, path)?,
-        [path, before, _, _, after, _, _, new_path, _] => compare(before, after, path, new_path)?,
-        _ => return Ok(eprintln!("{}", USAGE)),
+    let (mut summary, mut oneline, mut net) = (false, false, false);
+    let mut paths = Vec::new();
+    let mut args = env::args_os().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("--summary") => summary = true,
+            Some("--oneline") => oneline = true,
+            Some("--net") => net = true,
+            Some("--") => paths.extend(args.by_ref().map(PathBuf::from)),
+            Some(flag) if flag.starts_with("--") => return usage(),
+            _ => paths.push(PathBuf::from(arg)),
+        }
+    }
+    if summary && oneline {
+        return usage();
+    }
+
+    let file_name = |path: &Path| path.file_name().map_or(path.into(), PathBuf::from);
+    let (before, after) = match &paths[..] {
+        [] => (None, ("-".into(), Source::Stdin)),
+        [path] => (None, (file_name(path), Source::File(path.clone()))),
+        [before, after] => (
+            Some((file_name(before), Source::File(before.clone()))),
+            (file_name(after), Source::File(after.clone())),
+        ),
+        [path, before, _, _, after, _, _] => (
+            Some((path.clone(), Source::File(before.clone()))),
+            (path.clone(), Source::File(after.clone())),
+        ),
+        [path, before, _, _, after, _, _, new_path, _] => (
+            Some((path.clone(), Source::File(before.clone()))),
+            (new_path.clone(), Source::File(after.clone())),
+        ),
+        _ => return usage(),
     };
 
-    print!("{}", output);
+    let format = Format {
+        count: before.is_none(),
+        net,
+        color,
+    };
+    let any_dir = after.1.is_dir() || before.as_ref().is_some_and(|(_, s)| s.is_dir());
+    // Two files are compared with each other even if their names differ.
+    let before_name = if any_dir {
+        before.as_ref().map(|(n, _)| n)
+    } else {
+        Some(&after.0)
+    };
+    let output = if summary || any_dir {
+        let before_files = match (&before, before_name) {
+            (Some((_, source)), Some(name)) => listing(source, name)?,
+            _ => BTreeMap::new(),
+        };
+        compare_listings(
+            &before_files,
+            &listing(&after.1, &after.0)?,
+            &format,
+            oneline,
+        )?
+    } else {
+        fn load((name, source): &(PathBuf, Source)) -> Result<(&Path, Option<Vec<u8>>)> {
+            Ok((name, source.load()?))
+        }
+        let before = match &before {
+            Some((_, source)) if matches!(source, Source::File(p) if is_null(p)) => None,
+            Some(side) => Some(load(side)?),
+            None => None,
+        };
+        let after = match &after.1 {
+            Source::File(p) if is_null(p) => None,
+            _ => Some(load(&after)?),
+        };
+        format.value(measure(before, after)?) + "\n"
+    };
+
+    print!("{output}");
     Ok(())
 }
