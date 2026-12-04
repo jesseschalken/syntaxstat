@@ -6,7 +6,6 @@ use std::{
     error::Error,
     fmt::Write as _,
     fs,
-    hash::{DefaultHasher, Hash, Hasher},
     io::{self, IsTerminal, Read},
     iter::from_fn,
     path::{Path, PathBuf},
@@ -144,22 +143,28 @@ fn own_text(node: Node, source: &str) -> String {
     text
 }
 
-fn hash(value: impl Hash) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    value.hash(&mut hasher);
-    hasher.finish()
+/// A node's kind and own text, which must be equal for two nodes to match.
+fn key<'tree>(node: Node<'tree>, source: &str) -> (&'tree str, String) {
+    (node.kind(), own_text(node, source))
 }
 
-/// Hashes a node's kind and whole text, ignoring whitespace. Equal hashes mean the subtrees
-/// are the same, comments included.
-fn text_hash(node: Node, source: &str) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    node.kind().hash(&mut hasher);
+/// A node's kind and whole text without whitespace, which are equal if the subtrees are
+/// the same, comments included.
+fn full_text<'tree>(node: Node<'tree>, source: &str) -> (&'tree str, String) {
     let text = source.get(node.byte_range()).unwrap_or_default();
-    for c in text.chars().filter(|c| !c.is_whitespace()) {
-        c.hash(&mut hasher);
-    }
-    hasher.finish()
+    (
+        node.kind(),
+        text.chars().filter(|c| !c.is_whitespace()).collect(),
+    )
+}
+
+/// Applies `f` to each node.
+fn map<'tree>(
+    nodes: &[Node<'tree>],
+    source: &str,
+    f: fn(Node<'tree>, &str) -> (&'tree str, String),
+) -> Vec<(&'tree str, String)> {
+    nodes.iter().map(|&node| f(node, source)).collect()
 }
 
 /// Counts the nodes in a subtree, leaving out comments.
@@ -200,14 +205,13 @@ fn diff_trees(before: Option<(Node, &str)>, after: Option<(Node, &str)>) -> Delt
     let total = |nodes: &[Node], source| nodes.iter().map(|&node| count(node, source)).sum::<u64>();
     let mut delta = Delta::default();
     let mut pairs = vec![(before, after)];
-    if text_hash(before, old_source) == text_hash(after, new_source) {
+    if full_text(before, old_source) == full_text(after, new_source) {
         pairs.clear();
     }
     while let Some((a, b)) = pairs.pop() {
         if is_comment(a, old_source)
             || is_comment(b, new_source)
-            || hash((a.kind(), own_text(a, old_source)))
-                != hash((b.kind(), own_text(b, new_source)))
+            || key(a, old_source) != key(b, new_source)
         {
             delta.removed += count(a, old_source);
             delta.added += count(b, new_source);
@@ -215,32 +219,20 @@ fn diff_trees(before: Option<(Node, &str)>, after: Option<(Node, &str)>) -> Delt
         }
         let old_children: Vec<Node> = a.children(&mut a.walk()).collect();
         let new_children: Vec<Node> = b.children(&mut b.walk()).collect();
-        let hashes = |nodes: &[Node], source| {
-            nodes
-                .iter()
-                .map(|&node| text_hash(node, source))
-                .collect::<Vec<_>>()
-        };
-        let (old_hashes, new_hashes) = (
-            hashes(&old_children, old_source),
-            hashes(&new_children, new_source),
+        let (old_texts, new_texts) = (
+            map(&old_children, old_source, full_text),
+            map(&new_children, new_source, full_text),
         );
-        for op in capture_diff_slices(Algorithm::Myers, &old_hashes, &new_hashes) {
+        for op in capture_diff_slices(Algorithm::Myers, &old_texts, &new_texts) {
             let (tag, old_range, new_range) = op.as_tag_tuple();
             if tag == DiffTag::Equal {
                 continue;
             }
             let (old, new) = (&old_children[old_range], &new_children[new_range]);
-            let keys = |nodes: &[Node], source| {
-                nodes
-                    .iter()
-                    .map(|&node| hash((node.kind(), own_text(node, source))))
-                    .collect::<Vec<_>>()
-            };
             for op in capture_diff_slices(
                 Algorithm::Myers,
-                &keys(old, old_source),
-                &keys(new, new_source),
+                &map(old, old_source, key),
+                &map(new, new_source, key),
             ) {
                 let (tag, old_range, new_range) = op.as_tag_tuple();
                 if tag == DiffTag::Equal {
