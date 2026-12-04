@@ -58,11 +58,7 @@ When stdout is a terminal, remove counts are printed in red and added counts are
 
 ## With `git difftool`
 
-`git difftool --dir-diff` copies the changed files from each side into two temporary directories and runs the tool once with both, so `astsizediff` prints a line for each changed file along with the totals. Unchanged files are left out of the directories, so they don't appear in the output.
-
 ### One-off
-
-Pass the command with `--extcmd` (`-x`):
 
 ```
 $ git difftool -d -x astsizediff HEAD~2 HEAD
@@ -73,23 +69,14 @@ src/main.rs | +1423 -406
 4 changed files, +1527 -418 nodes total
 ```
 
-### Configured with `git config`
-
-Define a named diff tool:
+### As a Git alias
 
 ```
-$ git config --global difftool.astsizediff.cmd 'astsizediff "$LOCAL" "$REMOTE"'
+$ git config --global alias.astsizediff 'difftool -d -x astsizediff'
 ```
 
-Then select it with `--tool` (`-t`):
+Then pass it the same arguments as `git diff`:
 
 ```
-$ git difftool -d -t astsizediff HEAD~2
-```
-
-Or make it the default and drop `-t`:
-
-```
-$ git config --global diff.tool astsizediff
-$ git difftool -d HEAD~2
+$ git astsizediff HEAD~2
 ```
