@@ -1,7 +1,7 @@
 mod detection_rules;
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashSet},
+    collections::{BTreeMap, BTreeSet},
     env,
     error::Error,
     fmt::Write as _,
@@ -12,6 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use similar::{Algorithm, DiffTag, capture_diff_slices};
 use tree_sitter::{Language, Node, Parser};
 
 const USAGE: &str = "usage: astsizediff [--summary | --oneline] [--net] [--] [PATH [PATH]]
@@ -149,36 +150,120 @@ fn hash(value: impl Hash) -> u64 {
     hasher.finish()
 }
 
-/// Identifies each node by its position in the tree and its own contents. Comments are skipped.
-fn node_hashes(source: &str, language: &Language) -> Result<HashSet<u64>> {
-    let mut parser = Parser::new();
-    parser.set_language(language)?;
-    let tree = parser.parse(source, None).ok_or("could not parse source")?;
+struct TreeNode {
+    /// Hash of the node's kind and own text, excluding its children.
+    key: u64,
+    /// Hash of the whole subtree.
+    hash: u64,
+    /// Number of nodes in the subtree.
+    size: u64,
+    children: Vec<TreeNode>,
+}
 
-    // A cursor traverses the tree without recursive Rust calls. Each stack entry holds
-    // the position of a parent and the number of its children seen so far.
-    let mut cursor = tree.walk();
-    let mut stack = vec![(0, 0u32)];
-    let mut hashes = HashSet::new();
-    loop {
-        let node = cursor.node();
-        if !is_comment(node, source) {
-            let parent = stack.last_mut().ok_or("unbalanced traversal")?;
-            let position = hash(*parent);
-            parent.1 += 1;
-            hashes.insert(hash((position, node.kind(), own_text(node, source))));
-            if cursor.goto_first_child() {
-                stack.push((position, 0));
-                continue;
+impl TreeNode {
+    /// Parses a syntax tree, leaving out comments.
+    fn parse(source: &str, language: &Language) -> Result<TreeNode> {
+        let mut parser = Parser::new();
+        parser.set_language(language)?;
+        let tree = parser.parse(source, None).ok_or("could not parse source")?;
+
+        // A cursor traverses the tree without recursive Rust calls. The stack holds each
+        // ancestor being visited, which is finished when the cursor returns to it.
+        let mut cursor = tree.walk();
+        let mut stack: Vec<TreeNode> = Vec::new();
+        let mut root = None;
+        let mut attach = |stack: &mut Vec<TreeNode>, mut node: TreeNode| {
+            node.size = 1 + node.children.iter().map(|c| c.size).sum::<u64>();
+            node.hash = hash((
+                node.key,
+                node.children.iter().map(|c| c.hash).collect::<Vec<_>>(),
+            ));
+            match stack.last_mut() {
+                Some(parent) => parent.children.push(node),
+                None => root = Some(node),
             }
-        }
-        while !cursor.goto_next_sibling() {
-            if !cursor.goto_parent() {
-                return Ok(hashes);
+        };
+        loop {
+            let node = cursor.node();
+            if !is_comment(node, source) {
+                let node = TreeNode {
+                    key: hash((node.kind(), own_text(node, source))),
+                    hash: 0,
+                    size: 0,
+                    children: Vec::new(),
+                };
+                if cursor.goto_first_child() {
+                    stack.push(node);
+                    continue;
+                }
+                attach(&mut stack, node);
             }
-            stack.pop();
+            while !cursor.goto_next_sibling() {
+                if !cursor.goto_parent() {
+                    return root.ok_or_else(|| "empty syntax tree".into());
+                }
+                let parent = stack.pop().ok_or("unbalanced traversal")?;
+                attach(&mut stack, parent);
+            }
         }
     }
+}
+
+impl Drop for TreeNode {
+    // The default drop recurses through children, which overflows on deep trees.
+    fn drop(&mut self) {
+        let mut stack = std::mem::take(&mut self.children);
+        while let Some(mut node) = stack.pop() {
+            stack.append(&mut node.children);
+        }
+    }
+}
+
+/// Counts the nodes added and removed between two trees, either of which may be missing.
+/// Nodes match if they have the same kind and own text and their parents match. Siblings
+/// are aligned with a sequence diff, first on whole subtrees and then, between those, on
+/// the nodes themselves.
+fn diff_trees(before: Option<&TreeNode>, after: Option<&TreeNode>) -> Delta {
+    let size = |node: Option<&TreeNode>| node.map_or(0, |node| node.size);
+    let (Some(before), Some(after)) = (before, after) else {
+        return Delta {
+            added: size(after),
+            removed: size(before),
+        };
+    };
+    let total = |nodes: &[TreeNode]| nodes.iter().map(|node| node.size).sum::<u64>();
+    let mut delta = Delta::default();
+    let mut pairs = vec![(before, after)];
+    while let Some((a, b)) = pairs.pop() {
+        if a.hash == b.hash {
+            continue;
+        }
+        if a.key != b.key {
+            delta.removed += a.size;
+            delta.added += b.size;
+            continue;
+        }
+        let hashes = |nodes: &[TreeNode]| nodes.iter().map(|node| node.hash).collect::<Vec<_>>();
+        for op in capture_diff_slices(Algorithm::Myers, &hashes(&a.children), &hashes(&b.children))
+        {
+            let (tag, old_range, new_range) = op.as_tag_tuple();
+            if tag == DiffTag::Equal {
+                continue;
+            }
+            let (old, new) = (&a.children[old_range], &b.children[new_range]);
+            let keys = |nodes: &[TreeNode]| nodes.iter().map(|node| node.key).collect::<Vec<_>>();
+            for op in capture_diff_slices(Algorithm::Myers, &keys(old), &keys(new)) {
+                let (tag, old_range, new_range) = op.as_tag_tuple();
+                if tag == DiffTag::Equal {
+                    pairs.extend(old[old_range].iter().zip(&new[new_range]));
+                } else {
+                    delta.removed += total(&old[old_range]);
+                    delta.added += total(&new[new_range]);
+                }
+            }
+        }
+    }
+    delta
 }
 
 /// A file being compared: its name for language detection, and its contents if it is a
@@ -212,17 +297,14 @@ fn measure(before: Side, after: Side) -> Result<Option<Delta>> {
     };
     let before_language = before_language.unwrap_or(after_language.clone());
     let before = match before {
-        Some((_, text)) => node_hashes(&text, &before_language)?,
-        None => HashSet::new(),
+        Some((_, text)) => Some(TreeNode::parse(&text, &before_language)?),
+        None => None,
     };
     let after = match after {
-        Some((_, text)) => node_hashes(&text, &after_language)?,
-        None => HashSet::new(),
+        Some((_, text)) => Some(TreeNode::parse(&text, &after_language)?),
+        None => None,
     };
-    Ok(Some(Delta {
-        added: after.difference(&before).count() as u64,
-        removed: before.difference(&after).count() as u64,
-    }))
+    Ok(Some(diff_trees(before.as_ref(), after.as_ref())))
 }
 
 fn read_dir_recursive(root: &Path) -> io::Result<impl Iterator<Item = io::Result<PathBuf>>> {

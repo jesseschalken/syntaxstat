@@ -30,7 +30,7 @@ src/main.rs            | 12
 5 files, 392 nodes total
 ```
 
-Pass two files to get the number of nodes added and removed. Two nodes are considered the same if they exist at the exact same position in the syntax tree and have the same contents except for child nodes.
+Pass two files to get the number of nodes added and removed. Two nodes are considered the same if they have the same contents except for child nodes and their parents are the same. The children of matching nodes are aligned with a sequence diff, so inserting or removing a node does not change how its later siblings match.
 
 ```
 $ astsizediff foo.py bar.py
