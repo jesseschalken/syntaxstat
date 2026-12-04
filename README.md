@@ -55,3 +55,41 @@ With two arguments, if one is a directory and the other is not, the file is trea
 
 When stdout is a terminal, remove counts are printed in red and added counts are printed in green. `0` (no removals or additions) or `<unsupported>` is printed without color.
 
+
+## With `git difftool`
+
+`git difftool --dir-diff` copies the changed files from each side into two temporary directories and runs the tool once with both, so `astsizediff` prints a line for each changed file along with the totals. Unchanged files are left out of the directories, so they don't appear in the output.
+
+### One-off
+
+Pass the command with `--extcmd` (`-x`):
+
+```
+$ git difftool -d -x astsizediff HEAD~2 HEAD
+Cargo.lock  | +90 -6
+Cargo.toml  | +9 -3
+README.md   | +5 -3
+src/main.rs | +1423 -406
+4 changed files, +1527 -418 nodes total
+```
+
+### Configured with `git config`
+
+Define a named diff tool:
+
+```
+$ git config --global difftool.astsizediff.cmd 'astsizediff "$LOCAL" "$REMOTE"'
+```
+
+Then select it with `--tool` (`-t`):
+
+```
+$ git difftool -d -t astsizediff HEAD~2
+```
+
+Or make it the default and drop `-t`:
+
+```
+$ git config --global diff.tool astsizediff
+$ git difftool -d HEAD~2
+```
