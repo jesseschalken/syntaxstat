@@ -1,7 +1,7 @@
 mod detection_rules;
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     env,
     error::Error,
     fmt::Write as _,
@@ -144,21 +144,47 @@ fn own_text(node: Node, source: &str) -> String {
     text
 }
 
-/// A node's kind and own text, which must be equal for two nodes to match.
-fn key<'tree>(node: Node<'tree>, source: &str) -> (&'tree str, String) {
-    (node.kind(), own_text(node, source))
+/// Numbers each node's kind and own text, and each whole subtree, so that two nodes or
+/// subtrees get the same number exactly when they are equal. Shared by both trees.
+#[derive(Default)]
+struct Ids<'tree> {
+    keys: HashMap<(&'tree str, String), u32>,
+    subtrees: HashMap<(u32, Vec<u32>), u32>,
 }
 
-/// Every node in a subtree with its kind, number of children and own text, comments
-/// included. Two subtrees are the same if these are equal.
-fn subtree<'tree>(node: Node<'tree>, source: &str) -> Vec<(&'tree str, u32, String)> {
-    let mut nodes = Vec::new();
-    let mut stack = vec![node];
-    while let Some(node) = stack.pop() {
-        nodes.push((node.kind(), node.child_count(), own_text(node, source)));
-        stack.extend(node.children(&mut node.walk()));
+/// The numbers given to a node: its kind and own text, and its whole subtree.
+#[derive(Clone, Copy)]
+struct NodeIds {
+    key: u32,
+    subtree: u32,
+}
+
+impl<'tree> Ids<'tree> {
+    fn intern<K: Eq + std::hash::Hash>(map: &mut HashMap<K, u32>, value: K) -> u32 {
+        let next = map.len() as u32;
+        *map.entry(value).or_insert(next)
     }
-    nodes
+
+    /// Numbers every node of a tree, children before parents, keyed by `Node::id`.
+    fn number(&mut self, root: Node<'tree>, source: &str) -> HashMap<usize, NodeIds> {
+        let mut ids: HashMap<usize, NodeIds> = HashMap::new();
+        let mut stack = vec![(root, false)];
+        while let Some((node, visited)) = stack.pop() {
+            if !visited {
+                stack.push((node, true));
+                stack.extend(node.children(&mut node.walk()).map(|child| (child, false)));
+                continue;
+            }
+            let key = Self::intern(&mut self.keys, (node.kind(), own_text(node, source)));
+            let children = node
+                .children(&mut node.walk())
+                .map(|child| ids[&child.id()].subtree)
+                .collect();
+            let subtree = Self::intern(&mut self.subtrees, (key, children));
+            ids.insert(node.id(), NodeIds { key, subtree });
+        }
+        ids
+    }
 }
 
 /// Counts the nodes in a subtree, leaving out comments.
@@ -197,12 +223,21 @@ fn diff_trees(before: Option<(Node, &str)>, after: Option<(Node, &str)>) -> Delt
         };
     };
     let total = |nodes: &[Node], source| nodes.iter().map(|&node| count(node, source)).sum::<u64>();
+    let mut numbering = Ids::default();
+    let old_ids = numbering.number(before, old_source);
+    let new_ids = numbering.number(after, new_source);
+    let ids = |nodes: &[Node], ids: &HashMap<usize, NodeIds>, f: fn(NodeIds) -> u32| {
+        nodes
+            .iter()
+            .map(|node| f(ids[&node.id()]))
+            .collect::<Vec<_>>()
+    };
     let mut delta = Delta::default();
     let mut pairs = vec![(before, after)];
     while let Some((a, b)) = pairs.pop() {
         if is_comment(a, old_source)
             || is_comment(b, new_source)
-            || key(a, old_source) != key(b, new_source)
+            || old_ids[&a.id()].key != new_ids[&b.id()].key
         {
             delta.removed += count(a, old_source);
             delta.added += count(b, new_source);
@@ -212,14 +247,8 @@ fn diff_trees(before: Option<(Node, &str)>, after: Option<(Node, &str)>) -> Delt
         let new_children: Vec<Node> = b.children(&mut b.walk()).collect();
         for op in capture_diff_slices(
             Algorithm::Myers,
-            &old_children
-                .iter()
-                .map(|&node| subtree(node, old_source))
-                .collect::<Vec<_>>(),
-            &new_children
-                .iter()
-                .map(|&node| subtree(node, new_source))
-                .collect::<Vec<_>>(),
+            &ids(&old_children, &old_ids, |ids| ids.subtree),
+            &ids(&new_children, &new_ids, |ids| ids.subtree),
         ) {
             let (tag, old_range, new_range) = op.as_tag_tuple();
             if tag == DiffTag::Equal {
@@ -228,12 +257,8 @@ fn diff_trees(before: Option<(Node, &str)>, after: Option<(Node, &str)>) -> Delt
             let (old, new) = (&old_children[old_range], &new_children[new_range]);
             for op in capture_diff_slices(
                 Algorithm::Myers,
-                &old.iter()
-                    .map(|&node| key(node, old_source))
-                    .collect::<Vec<_>>(),
-                &new.iter()
-                    .map(|&node| key(node, new_source))
-                    .collect::<Vec<_>>(),
+                &ids(old, &old_ids, |ids| ids.key),
+                &ids(new, &new_ids, |ids| ids.key),
             ) {
                 let (tag, old_range, new_range) = op.as_tag_tuple();
                 if tag == DiffTag::Equal {
