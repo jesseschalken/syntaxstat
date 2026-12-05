@@ -5,7 +5,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     env,
     error::Error,
-    fmt::Write as _,
+    fmt::{self, Write as _},
     fs,
     io::{self, IsTerminal, Read},
     path::{Path, PathBuf},
@@ -317,10 +317,17 @@ fn compare_listings(
     Ok(output)
 }
 
-fn usage() -> Result<()> {
-    eprintln!("{USAGE}");
-    std::process::exit(2);
+/// The arguments were invalid, so the usage should be shown.
+#[derive(Debug)]
+struct UsageError;
+
+impl fmt::Display for UsageError {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(USAGE)
+    }
 }
+
+impl Error for UsageError {}
 
 fn main() -> Result<()> {
     let color = io::stdout().is_terminal();
@@ -329,21 +336,45 @@ fn main() -> Result<()> {
         let _ = anstyle_query::windows::enable_ansi_colors();
     }
 
+    let args = env::args_os()
+        .skip(1)
+        .map(|arg| {
+            arg.into_string()
+                .map_err(|arg| format!("argument is not valid Unicode: {arg:?}").into())
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match inner_main(&args, color) {
+        Ok(output) => {
+            print!("{output}");
+            Ok(())
+        }
+        Err(error) if error.is::<UsageError>() => {
+            eprintln!("{error}");
+            std::process::exit(2);
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Runs the program with the given arguments, not including the program name, and returns
+/// what it should print.
+fn inner_main(args: &[&str], color: bool) -> Result<String> {
     let (mut summary, mut oneline, mut net) = (false, false, false);
     let mut paths = Vec::new();
-    let mut args = env::args_os().skip(1);
+    let mut args = args.iter().copied();
     while let Some(arg) = args.next() {
-        match arg.to_str() {
-            Some("--summary") => summary = true,
-            Some("--oneline") => oneline = true,
-            Some("--net") => net = true,
-            Some("--") => paths.extend(args.by_ref().map(PathBuf::from)),
-            Some(flag) if flag.starts_with("--") => return usage(),
-            _ => paths.push(PathBuf::from(arg)),
+        match arg {
+            "--summary" => summary = true,
+            "--oneline" => oneline = true,
+            "--net" => net = true,
+            "--" => paths.extend(args.by_ref().map(PathBuf::from)),
+            flag if flag.starts_with("--") => return Err(UsageError.into()),
+            path => paths.push(PathBuf::from(path)),
         }
     }
     if summary && oneline {
-        return usage();
+        return Err(UsageError.into());
     }
 
     let file_name = |path: &Path| path.file_name().map_or(path.into(), PathBuf::from);
@@ -362,7 +393,7 @@ fn main() -> Result<()> {
             Some((path.clone(), Source::File(before.clone()))),
             (new_path.clone(), Source::File(after.clone())),
         ),
-        _ => return usage(),
+        _ => return Err(UsageError.into()),
     };
 
     let format = Format {
@@ -377,7 +408,7 @@ fn main() -> Result<()> {
     } else {
         Some(&after.0)
     };
-    let output = if summary || any_dir {
+    Ok(if summary || any_dir {
         let before_files = match (&before, before_name) {
             (Some((_, source)), Some(name)) => listing(source, name)?,
             _ => BTreeMap::new(),
@@ -402,49 +433,123 @@ fn main() -> Result<()> {
             _ => Some(load(&after)?),
         };
         format.value(measure(before, after)?) + "\n"
-    };
-
-    print!("{output}");
-    Ok(())
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
-    /// Compares two directories holding the given files.
-    fn compare(test: &str, before: &[(&str, &str)], after: &[(&str, &str)]) -> String {
-        let root = env::temp_dir().join(format!("astsizediff-{test}-{}", std::process::id()));
-        let list = |side: &str, files: &[(&str, &str)]| {
-            let directory = root.join(side);
-            fs::create_dir_all(&directory).unwrap();
+    /// A temporary directory, deleted when dropped.
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        /// Creates a directory holding the given files.
+        fn new(files: &[(&str, &str)]) -> Self {
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            let root = env::temp_dir().join(format!("astsizediff-{}-{id}", std::process::id()));
+            fs::create_dir(&root).unwrap();
+            let directory = Self(root);
             for (name, contents) in files {
-                let path = directory.join(name);
+                let path = directory.0.join(name);
                 fs::create_dir_all(path.parent().unwrap()).unwrap();
                 fs::write(path, contents).unwrap();
             }
-            listing(&Source::File(directory), Path::new(side)).unwrap()
-        };
-        let format = Format {
-            count: false,
-            net: false,
-            color: false,
-        };
-        let output = compare_listings(
-            &list("before", before),
-            &list("after", after),
-            &format,
-            false,
+            directory
+        }
+
+        fn path(&self, name: &str) -> String {
+            self.0.join(name).to_str().unwrap().into()
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn run(args: &[&str]) -> String {
+        inner_main(args, false).unwrap()
+    }
+
+    /// Compares two directories holding the given files.
+    fn compare(before: &[(&str, &str)], after: &[(&str, &str)]) -> String {
+        let (before, after) = (TempDir::new(before), TempDir::new(after));
+        run(&[&before.path(""), &after.path("")])
+    }
+
+    #[test]
+    fn one_file_is_counted() {
+        let dir = TempDir::new(&[("a.py", "x = 1\n"), ("a.unknown", "?")]);
+        assert_eq!(run(&[&dir.path("a.py")]), "3\n");
+        assert_eq!(run(&[&dir.path("a.unknown")]), "<unsupported>\n");
+        assert_eq!(
+            run(&["--summary", &dir.path("a.py")]),
+            "a.py | 3\n1 file, 3 nodes total\n"
         );
-        fs::remove_dir_all(&root).unwrap();
-        output.unwrap()
+    }
+
+    #[test]
+    fn one_directory_is_counted() {
+        let dir = TempDir::new(&[("a.py", "x = 1\n"), ("lib/b.py", "y\n")]);
+        assert_eq!(
+            run(&[&dir.path("")]),
+            "a.py     | 3\nlib/b.py | 1\n2 files, 4 nodes total\n"
+        );
+        assert_eq!(run(&["--oneline", &dir.path("")]), "4\n");
+    }
+
+    #[test]
+    fn two_files_are_compared() {
+        let dir = TempDir::new(&[("a.py", "x = 1\n"), ("b.py", "x = 2\ny\n")]);
+        let (a, b) = (dir.path("a.py"), dir.path("b.py"));
+        assert_eq!(run(&[&a, &b]), "+2 -1\n");
+        assert_eq!(run(&["--net", &a, &b]), "+1\n");
+        assert_eq!(run(&[&a, &a]), "0\n");
+        assert_eq!(
+            inner_main(&[&a, &b], true).unwrap(),
+            "\x1b[32m+2\x1b[0m \x1b[31m-1\x1b[0m\n"
+        );
+    }
+
+    #[test]
+    fn git_diff_driver_arguments_are_accepted() {
+        let dir = TempDir::new(&[("old", "x = 1\n"), ("new", "x = 2\ny\n")]);
+        let (old, new) = (dir.path("old"), dir.path("new"));
+        let diff = |old: &str, new: &str| run(&["a.py", old, "0", "100644", new, "0", "100644"]);
+        assert_eq!(diff(&old, &new), "+2 -1\n");
+        assert_eq!(diff("/dev/null", &new), "+4\n");
+        assert_eq!(diff(&old, "/dev/null"), "-3\n");
+        assert_eq!(
+            run(&[
+                "a.py", &old, "0", "100644", &new, "0", "100644", "b.py", "info"
+            ]),
+            "+2 -1\n"
+        );
+    }
+
+    #[test]
+    fn invalid_arguments_are_usage_errors() {
+        for args in [
+            &["--unknown"][..],
+            &["--summary", "--oneline"],
+            &["a", "b", "c"],
+        ] {
+            assert!(inner_main(args, false).unwrap_err().is::<UsageError>());
+        }
+        // A missing file is a different kind of error.
+        let dir = TempDir::new(&[]);
+        let error = inner_main(&["--", &dir.path("--missing")], false).unwrap_err();
+        assert!(!error.is::<UsageError>());
     }
 
     #[test]
     fn identical_files_are_moved() {
         assert_eq!(
             compare(
-                "moved",
                 &[("a.py", "x = 1\n"), ("same.py", "y = 2\n")],
                 &[("lib/b.py", "x = 1\n"), ("same.py", "y = 2\n")],
             ),
@@ -457,7 +562,7 @@ mod tests {
     #[test]
     fn changed_files_are_not_moved() {
         assert_eq!(
-            compare("changed", &[("a.py", "x = 1\n")], &[("b.py", "x = 2\n")]),
+            compare(&[("a.py", "x = 1\n")], &[("b.py", "x = 2\n")]),
             "a.py | -3\nb.py | +3\n2 changed files, +3 -3 nodes total\n"
         );
     }
@@ -467,7 +572,6 @@ mod tests {
         // The original still exists, or has already been paired with another file.
         assert_eq!(
             compare(
-                "copied",
                 &[("a.py", "x = 1\n"), ("b.py", "y = 2\n")],
                 &[
                     ("a.py", "x = 1\n"),
