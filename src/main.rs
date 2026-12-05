@@ -8,11 +8,11 @@ use std::{
     fmt::Write as _,
     fs,
     io::{self, IsTerminal, Read},
-    iter::from_fn,
     path::{Path, PathBuf},
 };
 
 use diff::{Delta, diff_trees};
+use ignore::WalkBuilder;
 use tree_sitter::{Language, Node, Parser, Tree};
 
 const USAGE: &str = "usage: astsizediff [--summary | --oneline] [--net] [--] [PATH [PATH]]
@@ -150,39 +150,31 @@ fn measure(before: Side, after: Side) -> Result<Option<Delta>> {
     Ok(Some(diff_trees(side(&before), side(&after))))
 }
 
-fn read_dir_recursive(root: &Path) -> io::Result<impl Iterator<Item = io::Result<PathBuf>>> {
-    let mut stack = vec![(PathBuf::new(), root.read_dir()?)];
-    let mut next = move || {
-        while let Some((relative, entries)) = stack.last_mut() {
-            match entries.next().transpose()? {
-                Some(entry) => {
-                    let path = relative.join(entry.file_name());
-                    if entry.file_type()?.is_dir() {
-                        stack.push((path, entry.path().read_dir()?));
-                    } else {
-                        return Ok(Some(path));
-                    }
-                }
-                None => drop(stack.pop()),
-            }
+/// The files under a directory, relative to it, leaving out files ignored by Git.
+fn walk(root: &Path) -> Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    for entry in WalkBuilder::new(root)
+        .hidden(false)
+        // Git's own directory is not part of the working tree.
+        .filter_entry(|entry| entry.file_name() != ".git")
+        .build()
+    {
+        let entry = entry?;
+        if !entry.file_type().is_some_and(|t| t.is_dir()) {
+            files.push(entry.path().strip_prefix(root)?.to_owned());
         }
-        Ok(None)
-    };
-    Ok(from_fn(move || next().transpose()))
+    }
+    Ok(files)
 }
 
 /// The files of a directory, or a virtual directory holding only the given file under `name`.
 fn listing(source: &Source, name: &Path) -> Result<BTreeMap<PathBuf, Source>> {
     Ok(match source {
         Source::File(path) if is_null(path) => BTreeMap::new(),
-        Source::File(path) if path.is_dir() => read_dir_recursive(path)?
-            .map(|relative| {
-                relative.map(|relative| {
-                    let file = Source::File(path.join(&relative));
-                    (relative, file)
-                })
-            })
-            .collect::<io::Result<_>>()?,
+        Source::File(path) if path.is_dir() => walk(path)?
+            .into_iter()
+            .map(|relative| (relative.clone(), Source::File(path.join(relative))))
+            .collect(),
         _ => BTreeMap::from([(name.to_owned(), source.clone())]),
     })
 }

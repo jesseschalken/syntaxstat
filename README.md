@@ -30,6 +30,8 @@ src/main.rs            | 12
 5 files, 392 nodes total
 ```
 
+Directories are walked with the [ignore](https://crates.io/crates/ignore) crate's defaults, except that hidden files are included. In a Git working tree, files ignored by Git (through `.gitignore`, `.git/info/exclude` or your global ignore file) are left out. Files listed in `.ignore` and `.rgignore` files are also left out, and so is any `.git` directory.
+
 Pass two files to get the number of nodes added and removed. Two nodes are considered the same if they have the same contents except for child nodes and their parents are the same. The children of matching nodes are aligned with a sequence diff, so inserting or removing a node does not change how its later siblings match.
 
 ```

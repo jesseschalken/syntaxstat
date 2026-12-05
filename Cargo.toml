@@ -57,6 +57,7 @@ tree-sitter-solidity = "1.2.13"
 tree-sitter-proto = "0.6.0"
 linguist = { git = "https://github.com/jesseschalken/linguist", rev = "1de2c3f8a56fc088b8595db6e5637fc1e6be33d6" }
 similar = "3.2.1"
+ignore = "0.4.35"
 
 [target.'cfg(windows)'.dependencies]
 anstyle-query = "1.1.5"
