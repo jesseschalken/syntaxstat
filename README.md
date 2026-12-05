@@ -11,6 +11,8 @@ $ astsizediff foo.py
 834
 ```
 
+A node only counts if it owns some text that isn't part of a child node, so nodes that just group other nodes are free. For example, in TypeScript `foo(a,b)` is 6 nodes and `foo(a)(b)` is 7. Comments are not counted.
+
 Or parse from stdin.
 
 ```

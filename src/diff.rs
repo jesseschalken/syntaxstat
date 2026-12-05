@@ -93,13 +93,14 @@ impl<'tree> Ids<'tree> {
     }
 }
 
-/// Counts the nodes in a subtree, leaving out comments.
+/// Counts the nodes in a subtree that own some text themselves, leaving out comments. Nodes
+/// that only group their children, and empty nodes the parser inserts, are not counted.
 fn count(node: Node, source: &str) -> u64 {
     let mut cursor = node.walk();
     let mut total = 0;
     loop {
         if !is_comment(cursor.node(), source) {
-            total += 1;
+            total += u64::from(!own_text(cursor.node(), source).is_empty());
             if cursor.goto_first_child() {
                 continue;
             }
@@ -119,7 +120,8 @@ fn count(node: Node, source: &str) -> u64 {
 /// Counts the nodes added and removed between two trees, either of which may be missing.
 /// Nodes match if they have the same kind and own text and their parents match. Siblings
 /// are aligned with a sequence diff, first on whole subtrees and then, between those, on
-/// the nodes themselves. Comments take part in the alignment but are not counted.
+/// the nodes themselves. Comments and nodes with no text of their own take part in the
+/// alignment but are not counted.
 pub fn diff_trees(before: Option<(Node, &str)>, after: Option<(Node, &str)>) -> Delta {
     let size = |side: Option<(Node, &str)>| side.map_or(0, |(node, source)| count(node, source));
     let (Some((before, old_source)), Some((after, new_source))) = (before, after) else {
@@ -201,6 +203,10 @@ mod tests {
         tree_sitter_json::LANGUAGE.into()
     }
 
+    fn typescript() -> Language {
+        tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()
+    }
+
     /// Diffs two sources, either of which may be missing, returning (added, removed).
     fn diff(language: Language, before: Option<&str>, after: Option<&str>) -> (u64, u64) {
         let mut parser = Parser::new();
@@ -237,6 +243,24 @@ mod tests {
         assert!(n > 0);
         assert_eq!(diff(python(), Some(source), None), (0, n));
         assert_eq!(diff(python(), None, None), (0, 0));
+    }
+
+    #[test]
+    fn only_nodes_with_their_own_text_are_counted() {
+        // foo ( a , b )
+        assert_eq!(size(typescript(), "foo(a,b)"), 6);
+        // foo ( a ) ( b )
+        assert_eq!(size(typescript(), "foo(a)(b)"), 7);
+        let (added, removed) = diff(typescript(), Some("foo(a,b)"), Some("foo(a)(b)"));
+        assert_eq!(added, removed + 1);
+        assert_eq!(size(typescript(), ""), 0);
+    }
+
+    #[test]
+    fn parents_with_their_own_text_are_counted() {
+        // < a b = " AttValue & amp ; " />, where AttValue has children but also owns "xy".
+        let xml = tree_sitter_xml::LANGUAGE_XML.into();
+        assert_eq!(size(xml, "<a b=\"x&amp;y\"/>"), 11);
     }
 
     #[test]
