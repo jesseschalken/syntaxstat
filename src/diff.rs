@@ -1,6 +1,5 @@
-//! Counts the syntax nodes added and removed between two tree-sitter trees.
-
-use std::collections::HashMap;
+//! Counts the syntax nodes added and removed between two tree-sitter trees, by flattening
+//! each into a list of the text its nodes own and diffing the lists.
 
 use similar::{Algorithm, DiffTag, capture_diff_slices};
 use tree_sitter::Node;
@@ -33,154 +32,67 @@ fn is_comment(node: Node, source: &str) -> bool {
             })
 }
 
-/// The text of a node excluding its children. Whitespace between children is ignored, since
-/// the grammar gives no node to whitespace it treats as insignificant.
-fn own_text(node: Node, source: &str) -> String {
-    if node.child_count() == 0 {
-        return source.get(node.byte_range()).unwrap_or_default().into();
-    }
-    let mut text = String::new();
-    let mut start = node.start_byte();
-    for child in node.children(&mut node.walk()) {
-        text.push_str(source.get(start..child.start_byte()).unwrap_or_default());
-        start = start.max(child.end_byte());
-    }
-    text.push_str(source.get(start..node.end_byte()).unwrap_or_default());
-    text.retain(|c| !c.is_whitespace());
-    text
-}
-
-/// Numbers each node's kind and own text, and each whole subtree, so that two nodes or
-/// subtrees get the same number exactly when they are equal. Shared by both trees.
-#[derive(Default)]
-struct Ids<'tree> {
-    keys: HashMap<(&'tree str, String), u32>,
-    subtrees: HashMap<(u32, Vec<u32>), u32>,
-}
-
-/// The numbers given to a node: its kind and own text, and its whole subtree.
-#[derive(Clone, Copy)]
-struct NodeIds {
-    key: u32,
-    subtree: u32,
-}
-
-impl<'tree> Ids<'tree> {
-    fn intern<K: Eq + std::hash::Hash>(map: &mut HashMap<K, u32>, value: K) -> u32 {
-        let next = map.len() as u32;
-        *map.entry(value).or_insert(next)
-    }
-
-    /// Numbers every node of a tree, children before parents, keyed by `Node::id`.
-    fn number(&mut self, root: Node<'tree>, source: &str) -> HashMap<usize, NodeIds> {
-        let mut ids: HashMap<usize, NodeIds> = HashMap::new();
-        let mut stack = vec![(root, false)];
-        while let Some((node, visited)) = stack.pop() {
-            if !visited {
-                stack.push((node, true));
-                stack.extend(node.children(&mut node.walk()).map(|child| (child, false)));
-                continue;
-            }
-            let key = Self::intern(&mut self.keys, (node.kind(), own_text(node, source)));
-            let children = node
-                .children(&mut node.walk())
-                .map(|child| ids[&child.id()].subtree)
-                .collect();
-            let subtree = Self::intern(&mut self.subtrees, (key, children));
-            ids.insert(node.id(), NodeIds { key, subtree });
+/// Splits a tree into the pieces of source text owned by each node, in source order, leaving
+/// out comments. A leaf owns all of its text. Any other node owns the text between its
+/// children, which is trimmed and dropped if it is only whitespace.
+fn slices<'a>(root: Node, source: &'a str) -> Vec<&'a str> {
+    fn push_gap<'a>(slices: &mut Vec<&'a str>, source: &'a str, start: usize, end: usize) {
+        let text = source.get(start..end).unwrap_or_default().trim();
+        if !text.is_empty() {
+            slices.push(text);
         }
-        ids
     }
-}
 
-/// Counts the nodes in a subtree that own some text themselves, leaving out comments. Nodes
-/// that only group their children, and empty nodes the parser inserts, are not counted.
-fn count(node: Node, source: &str) -> u64 {
-    let mut cursor = node.walk();
-    let mut total = 0;
+    let mut slices = Vec::new();
+    let mut cursor = root.walk();
+    // Everything before this offset has been handled.
+    let mut position = root.start_byte();
     loop {
-        if !is_comment(cursor.node(), source) {
-            total += u64::from(!own_text(cursor.node(), source).is_empty());
+        let node = cursor.node();
+        push_gap(&mut slices, source, position, node.start_byte());
+        position = position.max(node.start_byte());
+        if !is_comment(node, source) {
             if cursor.goto_first_child() {
                 continue;
             }
+            let text = source.get(node.byte_range()).unwrap_or_default();
+            if !text.is_empty() {
+                slices.push(text);
+            }
         }
-        loop {
-            if cursor.node() == node {
-                return total;
+        position = position.max(node.end_byte());
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return slices;
             }
-            if cursor.goto_next_sibling() {
-                break;
-            }
-            cursor.goto_parent();
+            let end = cursor.node().end_byte();
+            push_gap(&mut slices, source, position, end);
+            position = position.max(end);
         }
     }
 }
 
-/// Counts the nodes added and removed between two trees, either of which may be missing.
-/// Nodes match if they have the same kind and own text and their parents match. Siblings
-/// are aligned with a sequence diff, first on whole subtrees and then, between those, on
-/// the nodes themselves. Comments and nodes with no text of their own take part in the
-/// alignment but are not counted.
+/// Counts the slices added and removed between two trees, either of which may be missing.
 pub fn diff_trees(before: Option<(Node, &str)>, after: Option<(Node, &str)>) -> Delta {
-    let size = |side: Option<(Node, &str)>| side.map_or(0, |(node, source)| count(node, source));
-    let (Some((before, old_source)), Some((after, new_source))) = (before, after) else {
-        return Delta {
-            added: size(after),
-            removed: size(before),
-        };
-    };
-    let total = |nodes: &[Node], source| nodes.iter().map(|&node| count(node, source)).sum::<u64>();
-    let mut numbering = Ids::default();
-    let old_ids = numbering.number(before, old_source);
-    let new_ids = numbering.number(after, new_source);
-    let ids = |nodes: &[Node], ids: &HashMap<usize, NodeIds>, f: fn(NodeIds) -> u32| {
-        nodes
-            .iter()
-            .map(|node| f(ids[&node.id()]))
-            .collect::<Vec<_>>()
+    let before = before.map(|(root, source)| slices(root, source));
+    let after = after.map(|(root, source)| slices(root, source));
+    let (before, after) = match (before, after) {
+        (Some(before), Some(after)) => (before, after),
+        (before, after) => {
+            return Delta {
+                added: after.map_or(0, |slices| slices.len() as u64),
+                removed: before.map_or(0, |slices| slices.len() as u64),
+            };
+        }
     };
     let mut delta = Delta::default();
-    let mut pairs = vec![(before, after)];
-    while let Some((a, b)) = pairs.pop() {
-        if is_comment(a, old_source)
-            || is_comment(b, new_source)
-            || old_ids[&a.id()].key != new_ids[&b.id()].key
-        {
-            delta.removed += count(a, old_source);
-            delta.added += count(b, new_source);
-            continue;
-        }
-        let old_children: Vec<Node> = a.children(&mut a.walk()).collect();
-        let new_children: Vec<Node> = b.children(&mut b.walk()).collect();
-        for op in capture_diff_slices(
-            Algorithm::Myers,
-            &ids(&old_children, &old_ids, |ids| ids.subtree),
-            &ids(&new_children, &new_ids, |ids| ids.subtree),
-        ) {
-            let (tag, old_range, new_range) = op.as_tag_tuple();
-            if tag == DiffTag::Equal {
-                continue;
-            }
-            let (old, new) = (&old_children[old_range], &new_children[new_range]);
-            for op in capture_diff_slices(
-                Algorithm::Myers,
-                &ids(old, &old_ids, |ids| ids.key),
-                &ids(new, &new_ids, |ids| ids.key),
-            ) {
-                let (tag, old_range, new_range) = op.as_tag_tuple();
-                if tag == DiffTag::Equal {
-                    pairs.extend(
-                        old[old_range]
-                            .iter()
-                            .copied()
-                            .zip(new[new_range].iter().copied()),
-                    );
-                } else {
-                    delta.removed += total(&old[old_range], old_source);
-                    delta.added += total(&new[new_range], new_source);
-                }
-            }
+    // Patience gives smaller diffs than the default Myers, whose heuristics kick in on long
+    // lists, and is about as fast. RawMyers is minimal but far too slow on large rewrites.
+    for op in capture_diff_slices(Algorithm::Patience, &before, &after) {
+        let (tag, old, new) = op.as_tag_tuple();
+        if tag != DiffTag::Equal {
+            delta.removed += old.len() as u64;
+            delta.added += new.len() as u64;
         }
     }
     delta
@@ -251,16 +163,18 @@ mod tests {
         assert_eq!(size(typescript(), "foo(a,b)"), 6);
         // foo ( a ) ( b )
         assert_eq!(size(typescript(), "foo(a)(b)"), 7);
-        let (added, removed) = diff(typescript(), Some("foo(a,b)"), Some("foo(a)(b)"));
-        assert_eq!(added, removed + 1);
+        assert_eq!(
+            diff(typescript(), Some("foo(a,b)"), Some("foo(a)(b)")),
+            (2, 1)
+        );
         assert_eq!(size(typescript(), ""), 0);
     }
 
     #[test]
     fn parents_with_their_own_text_are_counted() {
-        // < a b = " AttValue & amp ; " />, where AttValue has children but also owns "xy".
+        // < a b = " x & amp ; y " />, where AttValue has children but also owns x and y.
         let xml = tree_sitter_xml::LANGUAGE_XML.into();
-        assert_eq!(size(xml, "<a b=\"x&amp;y\"/>"), 11);
+        assert_eq!(size(xml, "<a b=\"x&amp;y\"/>"), 12);
     }
 
     #[test]
@@ -299,6 +213,19 @@ mod tests {
         let statement = size(python(), "b = 2\n") - size(python(), "");
         assert_eq!(diff(python(), Some(before), Some(after)), (statement, 0));
         assert_eq!(diff(python(), Some(after), Some(before)), (0, statement));
+    }
+
+    #[test]
+    fn wrapping_code_counts_only_the_wrapper() {
+        // if ( c ) { }
+        assert_eq!(
+            diff(
+                typescript(),
+                Some("foo(a, b);\n"),
+                Some("if (c) {\n  foo(a, b);\n}\n")
+            ),
+            (6, 0)
+        );
     }
 
     #[test]

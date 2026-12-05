@@ -11,7 +11,7 @@ $ astsizediff foo.py
 834
 ```
 
-A node only counts if it owns some text that isn't part of a child node, so nodes that just group other nodes are free. For example, in TypeScript `foo(a,b)` is 6 nodes and `foo(a)(b)` is 7. Comments are not counted.
+A node only counts if it owns some text that isn't part of a child node, so nodes that just group other nodes are free. For example, in TypeScript `foo(a,b)` is 6 nodes and `foo(a)(b)` is 7. A node whose own text is split up by its children counts once for each piece. Comments are not counted.
 
 Or parse from stdin.
 
@@ -34,7 +34,7 @@ src/main.rs            | 12
 
 Directories are walked with the [ignore](https://crates.io/crates/ignore) crate's defaults, except that hidden files are included. In a Git working tree, files ignored by Git (through `.gitignore`, `.git/info/exclude` or your global ignore file) are left out. Files listed in `.ignore` and `.rgignore` files are also left out, and so is any `.git` directory.
 
-Pass two files to get the number of nodes added and removed. Two nodes are considered the same if they have the same contents except for child nodes and their parents are the same. The children of matching nodes are aligned with a sequence diff, so inserting or removing a node does not change how its later siblings match.
+Pass two files to get the number of nodes added and removed. Each file is split into the pieces of text owned by its nodes, and the two lists are compared with a sequence diff. Nesting is ignored, so wrapping code in an `if` only counts the `if` itself, and so is whitespace between nodes.
 
 ```
 $ astsizediff foo.py bar.py
