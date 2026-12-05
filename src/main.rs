@@ -2,7 +2,7 @@ mod detection_rules;
 mod diff;
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     env,
     error::Error,
     fmt::Write as _,
@@ -191,14 +191,69 @@ fn display_name(path: &Path) -> String {
     }
 }
 
+/// Finds files that are only in `before` and have exactly the same contents as a file that is
+/// only in `after`, returning their old and new paths. Files that share the same contents are
+/// paired up in path order.
+fn find_moves<'a>(
+    before: &'a BTreeMap<PathBuf, Source>,
+    after: &'a BTreeMap<PathBuf, Source>,
+) -> Result<Vec<(&'a Path, &'a Path)>> {
+    type Files<'a> = Vec<(&'a Path, &'a Path, u64)>;
+    /// The regular files missing from the other side: name, location and size.
+    fn unique<'a>(
+        files: &'a BTreeMap<PathBuf, Source>,
+        other: &BTreeMap<PathBuf, Source>,
+    ) -> Result<Files<'a>> {
+        let mut unique = Vec::new();
+        for (name, source) in files {
+            if let Source::File(path) = source
+                && !other.contains_key(name)
+            {
+                let metadata = fs::metadata(path)?;
+                if metadata.is_file() {
+                    unique.push((name.as_path(), path.as_path(), metadata.len()));
+                }
+            }
+        }
+        Ok(unique)
+    }
+    /// Reads the files whose size also occurs on the other side.
+    fn read<'a>(files: &Files<'a>, other: &Files) -> Result<Vec<(&'a Path, Vec<u8>)>> {
+        let sizes: HashSet<u64> = other.iter().map(|&(_, _, size)| size).collect();
+        files
+            .par_iter()
+            .filter(|(_, _, size)| sizes.contains(size))
+            .map(|&(name, path, _)| Ok((name, fs::read(path)?)))
+            .collect()
+    }
+
+    let (removed, added) = (unique(before, after)?, unique(after, before)?);
+    let mut sources: HashMap<Vec<u8>, VecDeque<&Path>> = HashMap::new();
+    for (name, contents) in read(&removed, &added)? {
+        sources.entry(contents).or_default().push_back(name);
+    }
+    Ok(read(&added, &removed)?
+        .into_iter()
+        .filter_map(|(to, contents)| Some((sources.get_mut(&contents)?.pop_front()?, to)))
+        .collect())
+}
+
 fn compare_listings(
     before: &BTreeMap<PathBuf, Source>,
     after: &BTreeMap<PathBuf, Source>,
     format: &Format,
     oneline: bool,
 ) -> Result<String> {
-    // Returns `None` if the file is unchanged.
+    let mut moves: HashMap<&Path, String> = HashMap::new();
+    for (from, to) in find_moves(before, after)? {
+        moves.insert(from, format!("moved to {}", display_name(to)));
+        moves.insert(to, format!("moved from {}", display_name(from)));
+    }
+    // Returns `None` if the file is unchanged or moved.
     let compare = |relative: &PathBuf| -> Result<Option<Option<Delta>>> {
+        if moves.contains_key(relative.as_path()) {
+            return Ok(None);
+        }
         let load = |files: &BTreeMap<PathBuf, Source>| -> Result<Side> {
             Ok(match files.get(relative) {
                 Some(source) => Some((relative.as_path(), source.load()?)),
@@ -224,6 +279,11 @@ fn compare_listings(
     let mut total = Delta::default();
     let mut supported = false;
     for (relative, value) in values {
+        if let Some(moved) = moves.remove(relative.as_path()) {
+            supported = true;
+            rows.push((display_name(relative), moved));
+            continue;
+        }
         let Some(value) = value else {
             continue;
         };
@@ -346,4 +406,81 @@ fn main() -> Result<()> {
 
     print!("{output}");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Compares two directories holding the given files.
+    fn compare(test: &str, before: &[(&str, &str)], after: &[(&str, &str)]) -> String {
+        let root = env::temp_dir().join(format!("astsizediff-{test}-{}", std::process::id()));
+        let list = |side: &str, files: &[(&str, &str)]| {
+            let directory = root.join(side);
+            fs::create_dir_all(&directory).unwrap();
+            for (name, contents) in files {
+                let path = directory.join(name);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, contents).unwrap();
+            }
+            listing(&Source::File(directory), Path::new(side)).unwrap()
+        };
+        let format = Format {
+            count: false,
+            net: false,
+            color: false,
+        };
+        let output = compare_listings(
+            &list("before", before),
+            &list("after", after),
+            &format,
+            false,
+        );
+        fs::remove_dir_all(&root).unwrap();
+        output.unwrap()
+    }
+
+    #[test]
+    fn identical_files_are_moved() {
+        assert_eq!(
+            compare(
+                "moved",
+                &[("a.py", "x = 1\n"), ("same.py", "y = 2\n")],
+                &[("lib/b.py", "x = 1\n"), ("same.py", "y = 2\n")],
+            ),
+            "a.py     | moved to lib/b.py\n\
+             lib/b.py | moved from a.py\n\
+             2 changed files, 0 nodes total\n"
+        );
+    }
+
+    #[test]
+    fn changed_files_are_not_moved() {
+        assert_eq!(
+            compare("changed", &[("a.py", "x = 1\n")], &[("b.py", "x = 2\n")]),
+            "a.py | -3\nb.py | +3\n2 changed files, +3 -3 nodes total\n"
+        );
+    }
+
+    #[test]
+    fn copies_are_not_moved() {
+        // The original still exists, or has already been paired with another file.
+        assert_eq!(
+            compare(
+                "copied",
+                &[("a.py", "x = 1\n"), ("b.py", "y = 2\n")],
+                &[
+                    ("a.py", "x = 1\n"),
+                    ("c.py", "x = 1\n"),
+                    ("d.py", "y = 2\n"),
+                    ("e.py", "y = 2\n"),
+                ],
+            ),
+            "b.py | moved to d.py\n\
+             c.py | +3\n\
+             d.py | moved from b.py\n\
+             e.py | +3\n\
+             4 changed files, +6 nodes total\n"
+        );
+    }
 }

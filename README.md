@@ -53,6 +53,13 @@ src/main.rs            | +12 -53
 5 changed files, +7824 -942 nodes total
 ```
 
+A file that was moved without changing its contents shows where it went instead of a count, and adds nothing to the totals. The old and new paths each get a line and each count as a changed file.
+
+```
+src/util/mod.rs | moved from src/util.rs
+src/util.rs     | moved to src/util/mod.rs
+```
+
 Unsupported file types show `<unsupported>` instead of the count or nodes added/removed.
 
 With two arguments, if one is a directory and the other is not, the file is treated as a virtual directory containing only that file for the purpose of comparison. Pass `--summary` to force the arguments to be compared as directories (even with one argument), or `--oneline` to force the single line output even for directories (this sums the values across files). Use `--net` to show the net addition/removal instead of separate addition and removal numbers.
