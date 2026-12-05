@@ -1,7 +1,8 @@
 mod detection_rules;
+mod diff;
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet},
     env,
     error::Error,
     fmt::Write as _,
@@ -11,7 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use similar::{Algorithm, DiffTag, capture_diff_slices};
+use diff::{Delta, diff_trees};
 use tree_sitter::{Language, Node, Parser, Tree};
 
 const USAGE: &str = "usage: astsizediff [--summary | --oneline] [--net] [--] [PATH [PATH]]
@@ -52,12 +53,6 @@ fn is_null(path: &Path) -> bool {
     let name = path.as_os_str();
     path == "/dev/null"
         || cfg!(windows) && (name.eq_ignore_ascii_case("nul") || name.eq_ignore_ascii_case("nul:"))
-}
-
-#[derive(Default, Clone, Copy)]
-struct Delta {
-    added: u64,
-    removed: u64,
 }
 
 struct Format {
@@ -103,179 +98,6 @@ impl Format {
             parts.join(" ")
         }
     }
-}
-
-fn is_comment(node: Node, source: &str) -> bool {
-    let kind = node.kind();
-    // SQL's COMMENT keyword is code, even though its node has this suffix.
-    kind.ends_with("_comment") && kind != "keyword_comment"
-        || matches!(
-            kind,
-            "comment" | "pod" | "marginalia" | "Comment" | "haddock" | "xml_doc" | "dis_expr"
-        )
-        || kind == "prolog"
-            && node
-                .children(&mut node.walk())
-                .all(|child| child.kind() == "Comment")
-        || kind == "html_block"
-            && source.get(node.byte_range()).is_some_and(|text| {
-                let text = text.trim_start();
-                text.starts_with("<!--")
-                    && text
-                        .split_once("-->")
-                        .is_none_or(|(_, rest)| rest.trim().is_empty())
-            })
-}
-
-/// The text of a node excluding its children. Whitespace between children is ignored, since
-/// the grammar gives no node to whitespace it treats as insignificant.
-fn own_text(node: Node, source: &str) -> String {
-    if node.child_count() == 0 {
-        return source.get(node.byte_range()).unwrap_or_default().into();
-    }
-    let mut text = String::new();
-    let mut start = node.start_byte();
-    for child in node.children(&mut node.walk()) {
-        text.push_str(source.get(start..child.start_byte()).unwrap_or_default());
-        start = start.max(child.end_byte());
-    }
-    text.push_str(source.get(start..node.end_byte()).unwrap_or_default());
-    text.retain(|c| !c.is_whitespace());
-    text
-}
-
-/// Numbers each node's kind and own text, and each whole subtree, so that two nodes or
-/// subtrees get the same number exactly when they are equal. Shared by both trees.
-#[derive(Default)]
-struct Ids<'tree> {
-    keys: HashMap<(&'tree str, String), u32>,
-    subtrees: HashMap<(u32, Vec<u32>), u32>,
-}
-
-/// The numbers given to a node: its kind and own text, and its whole subtree.
-#[derive(Clone, Copy)]
-struct NodeIds {
-    key: u32,
-    subtree: u32,
-}
-
-impl<'tree> Ids<'tree> {
-    fn intern<K: Eq + std::hash::Hash>(map: &mut HashMap<K, u32>, value: K) -> u32 {
-        let next = map.len() as u32;
-        *map.entry(value).or_insert(next)
-    }
-
-    /// Numbers every node of a tree, children before parents, keyed by `Node::id`.
-    fn number(&mut self, root: Node<'tree>, source: &str) -> HashMap<usize, NodeIds> {
-        let mut ids: HashMap<usize, NodeIds> = HashMap::new();
-        let mut stack = vec![(root, false)];
-        while let Some((node, visited)) = stack.pop() {
-            if !visited {
-                stack.push((node, true));
-                stack.extend(node.children(&mut node.walk()).map(|child| (child, false)));
-                continue;
-            }
-            let key = Self::intern(&mut self.keys, (node.kind(), own_text(node, source)));
-            let children = node
-                .children(&mut node.walk())
-                .map(|child| ids[&child.id()].subtree)
-                .collect();
-            let subtree = Self::intern(&mut self.subtrees, (key, children));
-            ids.insert(node.id(), NodeIds { key, subtree });
-        }
-        ids
-    }
-}
-
-/// Counts the nodes in a subtree, leaving out comments.
-fn count(node: Node, source: &str) -> u64 {
-    let mut cursor = node.walk();
-    let mut total = 0;
-    loop {
-        if !is_comment(cursor.node(), source) {
-            total += 1;
-            if cursor.goto_first_child() {
-                continue;
-            }
-        }
-        loop {
-            if cursor.node() == node {
-                return total;
-            }
-            if cursor.goto_next_sibling() {
-                break;
-            }
-            cursor.goto_parent();
-        }
-    }
-}
-
-/// Counts the nodes added and removed between two trees, either of which may be missing.
-/// Nodes match if they have the same kind and own text and their parents match. Siblings
-/// are aligned with a sequence diff, first on whole subtrees and then, between those, on
-/// the nodes themselves. Comments take part in the alignment but are not counted.
-fn diff_trees(before: Option<(Node, &str)>, after: Option<(Node, &str)>) -> Delta {
-    let size = |side: Option<(Node, &str)>| side.map_or(0, |(node, source)| count(node, source));
-    let (Some((before, old_source)), Some((after, new_source))) = (before, after) else {
-        return Delta {
-            added: size(after),
-            removed: size(before),
-        };
-    };
-    let total = |nodes: &[Node], source| nodes.iter().map(|&node| count(node, source)).sum::<u64>();
-    let mut numbering = Ids::default();
-    let old_ids = numbering.number(before, old_source);
-    let new_ids = numbering.number(after, new_source);
-    let ids = |nodes: &[Node], ids: &HashMap<usize, NodeIds>, f: fn(NodeIds) -> u32| {
-        nodes
-            .iter()
-            .map(|node| f(ids[&node.id()]))
-            .collect::<Vec<_>>()
-    };
-    let mut delta = Delta::default();
-    let mut pairs = vec![(before, after)];
-    while let Some((a, b)) = pairs.pop() {
-        if is_comment(a, old_source)
-            || is_comment(b, new_source)
-            || old_ids[&a.id()].key != new_ids[&b.id()].key
-        {
-            delta.removed += count(a, old_source);
-            delta.added += count(b, new_source);
-            continue;
-        }
-        let old_children: Vec<Node> = a.children(&mut a.walk()).collect();
-        let new_children: Vec<Node> = b.children(&mut b.walk()).collect();
-        for op in capture_diff_slices(
-            Algorithm::Myers,
-            &ids(&old_children, &old_ids, |ids| ids.subtree),
-            &ids(&new_children, &new_ids, |ids| ids.subtree),
-        ) {
-            let (tag, old_range, new_range) = op.as_tag_tuple();
-            if tag == DiffTag::Equal {
-                continue;
-            }
-            let (old, new) = (&old_children[old_range], &new_children[new_range]);
-            for op in capture_diff_slices(
-                Algorithm::Myers,
-                &ids(old, &old_ids, |ids| ids.key),
-                &ids(new, &new_ids, |ids| ids.key),
-            ) {
-                let (tag, old_range, new_range) = op.as_tag_tuple();
-                if tag == DiffTag::Equal {
-                    pairs.extend(
-                        old[old_range]
-                            .iter()
-                            .copied()
-                            .zip(new[new_range].iter().copied()),
-                    );
-                } else {
-                    delta.removed += total(&old[old_range], old_source);
-                    delta.added += total(&new[new_range], new_source);
-                }
-            }
-        }
-    }
-    delta
 }
 
 /// A file being compared: its name for language detection, and its contents if it is a
