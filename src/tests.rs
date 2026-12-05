@@ -418,6 +418,23 @@ fn the_language_of_either_side_is_used_if_the_other_is_unknown() {
 }
 
 #[test]
+fn ambiguous_rs_files_are_rust() {
+    assert_eq!(count("a.rs", ""), "0");
+    assert_eq!(count("a.rs", "// a\n/* b */\n"), "0");
+    assert_eq!(count("a.rs", "struct A;\n"), "3");
+    // Files that are recognizably something else are not.
+    assert_eq!(count("a.rs", "#pragma version(1)\n"), "<unsupported>");
+    let xml = "<?xml version=\"1.0\"?>\n<a/>\n";
+    assert_eq!(count("a.rs", xml), count("a.xml", xml));
+}
+
+#[test]
+fn ambiguous_php_and_solidity_files_are_counted() {
+    assert_eq!(count("a.php", ""), "0");
+    assert_eq!(count("a.sol", "// a\n"), "0");
+}
+
+#[test]
 fn typescript_in_a_tsx_file_can_contain_jsx() {
     // The modeline makes this TypeScript rather than TSX.
     let source = "// vim: ft=typescript\n<a />;\n";
