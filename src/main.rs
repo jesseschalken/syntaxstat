@@ -127,7 +127,8 @@ fn is_comment(node: Node, source: &str) -> bool {
             })
 }
 
-/// The text of a node excluding its children. Whitespace between children is ignored.
+/// The text of a node excluding its children. Whitespace between children is ignored, since
+/// the grammar gives no node to whitespace it treats as insignificant.
 fn own_text(node: Node, source: &str) -> String {
     if node.child_count() == 0 {
         return source.get(node.byte_range()).unwrap_or_default().into();
@@ -148,23 +149,16 @@ fn key<'tree>(node: Node<'tree>, source: &str) -> (&'tree str, String) {
     (node.kind(), own_text(node, source))
 }
 
-/// A node's kind and whole text without whitespace, which are equal if the subtrees are
-/// the same, comments included.
-fn full_text<'tree>(node: Node<'tree>, source: &str) -> (&'tree str, String) {
-    let text = source.get(node.byte_range()).unwrap_or_default();
-    (
-        node.kind(),
-        text.chars().filter(|c| !c.is_whitespace()).collect(),
-    )
-}
-
-/// Applies `f` to each node.
-fn map<'tree>(
-    nodes: &[Node<'tree>],
-    source: &str,
-    f: fn(Node<'tree>, &str) -> (&'tree str, String),
-) -> Vec<(&'tree str, String)> {
-    nodes.iter().map(|&node| f(node, source)).collect()
+/// Every node in a subtree with its kind, number of children and own text, comments
+/// included. Two subtrees are the same if these are equal.
+fn subtree<'tree>(node: Node<'tree>, source: &str) -> Vec<(&'tree str, u32, String)> {
+    let mut nodes = Vec::new();
+    let mut stack = vec![node];
+    while let Some(node) = stack.pop() {
+        nodes.push((node.kind(), node.child_count(), own_text(node, source)));
+        stack.extend(node.children(&mut node.walk()));
+    }
+    nodes
 }
 
 /// Counts the nodes in a subtree, leaving out comments.
@@ -205,9 +199,6 @@ fn diff_trees(before: Option<(Node, &str)>, after: Option<(Node, &str)>) -> Delt
     let total = |nodes: &[Node], source| nodes.iter().map(|&node| count(node, source)).sum::<u64>();
     let mut delta = Delta::default();
     let mut pairs = vec![(before, after)];
-    if full_text(before, old_source) == full_text(after, new_source) {
-        pairs.clear();
-    }
     while let Some((a, b)) = pairs.pop() {
         if is_comment(a, old_source)
             || is_comment(b, new_source)
@@ -219,11 +210,17 @@ fn diff_trees(before: Option<(Node, &str)>, after: Option<(Node, &str)>) -> Delt
         }
         let old_children: Vec<Node> = a.children(&mut a.walk()).collect();
         let new_children: Vec<Node> = b.children(&mut b.walk()).collect();
-        let (old_texts, new_texts) = (
-            map(&old_children, old_source, full_text),
-            map(&new_children, new_source, full_text),
-        );
-        for op in capture_diff_slices(Algorithm::Myers, &old_texts, &new_texts) {
+        for op in capture_diff_slices(
+            Algorithm::Myers,
+            &old_children
+                .iter()
+                .map(|&node| subtree(node, old_source))
+                .collect::<Vec<_>>(),
+            &new_children
+                .iter()
+                .map(|&node| subtree(node, new_source))
+                .collect::<Vec<_>>(),
+        ) {
             let (tag, old_range, new_range) = op.as_tag_tuple();
             if tag == DiffTag::Equal {
                 continue;
@@ -231,8 +228,12 @@ fn diff_trees(before: Option<(Node, &str)>, after: Option<(Node, &str)>) -> Delt
             let (old, new) = (&old_children[old_range], &new_children[new_range]);
             for op in capture_diff_slices(
                 Algorithm::Myers,
-                &map(old, old_source, key),
-                &map(new, new_source, key),
+                &old.iter()
+                    .map(|&node| key(node, old_source))
+                    .collect::<Vec<_>>(),
+                &new.iter()
+                    .map(|&node| key(node, new_source))
+                    .collect::<Vec<_>>(),
             ) {
                 let (tag, old_range, new_range) = op.as_tag_tuple();
                 if tag == DiffTag::Equal {
