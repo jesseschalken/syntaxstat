@@ -42,9 +42,7 @@ pub(crate) fn detect(path: &Path, source: &str) -> linguist::Result<Option<Langu
         "Scala" => tree_sitter_scala::LANGUAGE,
         "Solidity" => tree_sitter_solidity::LANGUAGE,
         "TOML" => tree_sitter_toml_ng::LANGUAGE,
-        "TOON" => tree_sitter_toon::LANGUAGE,
         "XML" => tree_sitter_xml::LANGUAGE_XML,
-        "DTD" => tree_sitter_xml::LANGUAGE_DTD,
         "YAML" => tree_sitter_yaml::LANGUAGE,
         "Zig" => tree_sitter_zig::LANGUAGE,
         "F#" if path.extension().is_some_and(|ext| ext == "fsi") => {
@@ -69,38 +67,4 @@ pub(crate) fn detect(path: &Path, source: &str) -> linguist::Result<Option<Langu
         _ => return Ok(None),
     };
     Ok(Some(language.into()))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn detects_languages_and_disambiguates_headers() {
-        assert_eq!(
-            detect(Path::new("main.rs"), "fn main() {} ").unwrap(),
-            Some(tree_sitter_rust::LANGUAGE.into())
-        );
-        assert_eq!(
-            detect(
-                Path::new("widget.h"),
-                "#include <iostream>\nclass Widget {};\n"
-            )
-            .unwrap(),
-            Some(tree_sitter_cpp::LANGUAGE.into())
-        );
-        assert!(
-            detect(Path::new("unknown.zzzz"), "hello")
-                .unwrap()
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn selects_interface_grammar() {
-        assert_eq!(
-            detect(Path::new("module.mli"), "val x : int").unwrap(),
-            Some(tree_sitter_ocaml::LANGUAGE_OCAML_INTERFACE.into())
-        );
-    }
 }

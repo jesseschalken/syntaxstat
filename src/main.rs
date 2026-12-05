@@ -1,13 +1,14 @@
 mod detection_rules;
 mod diff;
+#[cfg(test)]
+mod tests;
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     env,
     error::Error,
-    fmt::{self, Write as _},
-    fs,
-    io::{self, IsTerminal, Read},
+    fmt, fs,
+    io::{self, IsTerminal},
     path::{Path, PathBuf},
 };
 
@@ -24,18 +25,15 @@ type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 #[derive(Clone)]
 enum Source {
     File(PathBuf),
-    Stdin,
+    /// The contents of stdin.
+    Stdin(String),
 }
 
 impl Source {
     /// Reads the contents, or returns `None` for something other than a regular file.
     fn load(&self) -> Result<Option<Vec<u8>>> {
         Ok(match self {
-            Source::Stdin => {
-                let mut bytes = Vec::new();
-                io::stdin().read_to_end(&mut bytes)?;
-                Some(bytes)
-            }
+            Source::Stdin(text) => Some(text.clone().into_bytes()),
             Source::File(path) => fs::metadata(path)?
                 .is_file()
                 .then(|| fs::read(path))
@@ -116,10 +114,14 @@ fn load_text(side: Side<'_>) -> Option<Option<(&Path, String)>> {
     Some(Some((name, text)))
 }
 
-fn parse(source: &str, language: &Language) -> Result<Tree> {
+fn parse(source: &str, language: &Language) -> Tree {
     let mut parser = Parser::new();
-    parser.set_language(language)?;
-    Ok(parser.parse(source, None).ok_or("could not parse source")?)
+    parser
+        .set_language(language)
+        .expect("grammars should be compatible with the tree-sitter version");
+    parser
+        .parse(source, None)
+        .expect("parsing only fails without a language or when cancelled")
 }
 
 fn measure(before: Side, after: Side) -> Result<Option<Delta>> {
@@ -137,14 +139,12 @@ fn measure(before: Side, after: Side) -> Result<Option<Delta>> {
         return Ok(None);
     };
     let before_language = before_language.unwrap_or(after_language.clone());
-    let before = match &before {
-        Some((_, text)) => Some((parse(text, &before_language)?, text.as_str())),
-        None => None,
-    };
-    let after = match &after {
-        Some((_, text)) => Some((parse(text, &after_language)?, text.as_str())),
-        None => None,
-    };
+    let before = before
+        .as_ref()
+        .map(|(_, text)| (parse(text, &before_language), text.as_str()));
+    let after = after
+        .as_ref()
+        .map(|(_, text)| (parse(text, &after_language), text.as_str()));
     fn side<'a>(side: &'a Option<(Tree, &'a str)>) -> Option<(Node<'a>, &'a str)> {
         side.as_ref().map(|(tree, text)| (tree.root_node(), *text))
     }
@@ -162,7 +162,12 @@ fn walk(root: &Path) -> Result<Vec<PathBuf>> {
     {
         let entry = entry?;
         if !entry.file_type().is_some_and(|t| t.is_dir()) {
-            files.push(entry.path().strip_prefix(root)?.to_owned());
+            let relative = entry.path().strip_prefix(root);
+            files.push(
+                relative
+                    .expect("entries should be under the root")
+                    .to_owned(),
+            );
         }
     }
     Ok(files)
@@ -301,19 +306,14 @@ fn compare_listings(
     let width = rows.iter().map(|(name, _)| name.chars().count()).max();
     let mut output = String::new();
     for (name, value) in &rows {
-        writeln!(
-            output,
-            "{name:width$} | {value}",
-            width = width.unwrap_or(0)
-        )?;
+        output += &format!("{name:width$} | {value}\n", width = width.unwrap_or(0));
     }
-    writeln!(
-        output,
-        "{} {}file{}, {total} nodes total",
+    output += &format!(
+        "{} {}file{}, {total} nodes total\n",
         rows.len(),
         if format.count { "" } else { "changed " },
         if rows.len() == 1 { "" } else { "s" },
-    )?;
+    );
     Ok(output)
 }
 
@@ -344,7 +344,8 @@ fn main() -> Result<()> {
         })
         .collect::<Result<Vec<_>>>()?;
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    match inner_main(&args, color) {
+    let read_stdin = || Ok(io::read_to_string(io::stdin())?);
+    match inner_main(&args, read_stdin, color) {
         Ok(output) => {
             print!("{output}");
             Ok(())
@@ -358,8 +359,12 @@ fn main() -> Result<()> {
 }
 
 /// Runs the program with the given arguments, not including the program name, and returns
-/// what it should print.
-fn inner_main(args: &[&str], color: bool) -> Result<String> {
+/// what it should print. `read_stdin` is only called if no paths are given.
+fn inner_main(
+    args: &[&str],
+    read_stdin: impl FnOnce() -> Result<String>,
+    color: bool,
+) -> Result<String> {
     let (mut summary, mut oneline, mut net) = (false, false, false);
     let mut paths = Vec::new();
     let mut args = args.iter().copied();
@@ -379,7 +384,7 @@ fn inner_main(args: &[&str], color: bool) -> Result<String> {
 
     let file_name = |path: &Path| path.file_name().map_or(path.into(), PathBuf::from);
     let (before, after) = match &paths[..] {
-        [] => (None, ("-".into(), Source::Stdin)),
+        [] => (None, ("-".into(), Source::Stdin(read_stdin()?))),
         [path] => (None, (file_name(path), Source::File(path.clone()))),
         [before, after] => (
             Some((file_name(before), Source::File(before.clone()))),
@@ -424,7 +429,7 @@ fn inner_main(args: &[&str], color: bool) -> Result<String> {
             Ok((name, source.load()?))
         }
         let before = match &before {
-            Some((_, source)) if matches!(source, Source::File(p) if is_null(p)) => None,
+            Some((_, Source::File(p))) if is_null(p) => None,
             Some(side) => Some(load(side)?),
             None => None,
         };
@@ -434,157 +439,4 @@ fn inner_main(args: &[&str], color: bool) -> Result<String> {
         };
         format.value(measure(before, after)?) + "\n"
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    /// A temporary directory, deleted when dropped.
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        /// Creates a directory holding the given files.
-        fn new(files: &[(&str, &str)]) -> Self {
-            static NEXT: AtomicUsize = AtomicUsize::new(0);
-            let id = NEXT.fetch_add(1, Ordering::Relaxed);
-            let root = env::temp_dir().join(format!("astsizediff-{}-{id}", std::process::id()));
-            fs::create_dir(&root).unwrap();
-            let directory = Self(root);
-            for (name, contents) in files {
-                let path = directory.0.join(name);
-                fs::create_dir_all(path.parent().unwrap()).unwrap();
-                fs::write(path, contents).unwrap();
-            }
-            directory
-        }
-
-        fn path(&self, name: &str) -> String {
-            self.0.join(name).to_str().unwrap().into()
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn run(args: &[&str]) -> String {
-        inner_main(args, false).unwrap()
-    }
-
-    /// Compares two directories holding the given files.
-    fn compare(before: &[(&str, &str)], after: &[(&str, &str)]) -> String {
-        let (before, after) = (TempDir::new(before), TempDir::new(after));
-        run(&[&before.path(""), &after.path("")])
-    }
-
-    #[test]
-    fn one_file_is_counted() {
-        let dir = TempDir::new(&[("a.py", "x = 1\n"), ("a.unknown", "?")]);
-        assert_eq!(run(&[&dir.path("a.py")]), "3\n");
-        assert_eq!(run(&[&dir.path("a.unknown")]), "<unsupported>\n");
-        assert_eq!(
-            run(&["--summary", &dir.path("a.py")]),
-            "a.py | 3\n1 file, 3 nodes total\n"
-        );
-    }
-
-    #[test]
-    fn one_directory_is_counted() {
-        let dir = TempDir::new(&[("a.py", "x = 1\n"), ("lib/b.py", "y\n")]);
-        assert_eq!(
-            run(&[&dir.path("")]),
-            "a.py     | 3\nlib/b.py | 1\n2 files, 4 nodes total\n"
-        );
-        assert_eq!(run(&["--oneline", &dir.path("")]), "4\n");
-    }
-
-    #[test]
-    fn two_files_are_compared() {
-        let dir = TempDir::new(&[("a.py", "x = 1\n"), ("b.py", "x = 2\ny\n")]);
-        let (a, b) = (dir.path("a.py"), dir.path("b.py"));
-        assert_eq!(run(&[&a, &b]), "+2 -1\n");
-        assert_eq!(run(&["--net", &a, &b]), "+1\n");
-        assert_eq!(run(&[&a, &a]), "0\n");
-        assert_eq!(
-            inner_main(&[&a, &b], true).unwrap(),
-            "\x1b[32m+2\x1b[0m \x1b[31m-1\x1b[0m\n"
-        );
-    }
-
-    #[test]
-    fn git_diff_driver_arguments_are_accepted() {
-        let dir = TempDir::new(&[("old", "x = 1\n"), ("new", "x = 2\ny\n")]);
-        let (old, new) = (dir.path("old"), dir.path("new"));
-        let diff = |old: &str, new: &str| run(&["a.py", old, "0", "100644", new, "0", "100644"]);
-        assert_eq!(diff(&old, &new), "+2 -1\n");
-        assert_eq!(diff("/dev/null", &new), "+4\n");
-        assert_eq!(diff(&old, "/dev/null"), "-3\n");
-        assert_eq!(
-            run(&[
-                "a.py", &old, "0", "100644", &new, "0", "100644", "b.py", "info"
-            ]),
-            "+2 -1\n"
-        );
-    }
-
-    #[test]
-    fn invalid_arguments_are_usage_errors() {
-        for args in [
-            &["--unknown"][..],
-            &["--summary", "--oneline"],
-            &["a", "b", "c"],
-        ] {
-            assert!(inner_main(args, false).unwrap_err().is::<UsageError>());
-        }
-        // A missing file is a different kind of error.
-        let dir = TempDir::new(&[]);
-        let error = inner_main(&["--", &dir.path("--missing")], false).unwrap_err();
-        assert!(!error.is::<UsageError>());
-    }
-
-    #[test]
-    fn identical_files_are_moved() {
-        assert_eq!(
-            compare(
-                &[("a.py", "x = 1\n"), ("same.py", "y = 2\n")],
-                &[("lib/b.py", "x = 1\n"), ("same.py", "y = 2\n")],
-            ),
-            "a.py     | moved to lib/b.py\n\
-             lib/b.py | moved from a.py\n\
-             2 changed files, 0 nodes total\n"
-        );
-    }
-
-    #[test]
-    fn changed_files_are_not_moved() {
-        assert_eq!(
-            compare(&[("a.py", "x = 1\n")], &[("b.py", "x = 2\n")]),
-            "a.py | -3\nb.py | +3\n2 changed files, +3 -3 nodes total\n"
-        );
-    }
-
-    #[test]
-    fn copies_are_not_moved() {
-        // The original still exists, or has already been paired with another file.
-        assert_eq!(
-            compare(
-                &[("a.py", "x = 1\n"), ("b.py", "y = 2\n")],
-                &[
-                    ("a.py", "x = 1\n"),
-                    ("c.py", "x = 1\n"),
-                    ("d.py", "y = 2\n"),
-                    ("e.py", "y = 2\n"),
-                ],
-            ),
-            "b.py | moved to d.py\n\
-             c.py | +3\n\
-             d.py | moved from b.py\n\
-             e.py | +3\n\
-             4 changed files, +6 nodes total\n"
-        );
-    }
 }

@@ -1,0 +1,573 @@
+//! Tests of the whole program, through `inner_main`.
+
+use std::{
+    env, fs, io,
+    path::PathBuf,
+    sync::atomic::{AtomicUsize, Ordering},
+    time::{Duration, Instant},
+};
+
+use crate::{Result, UsageError, inner_main};
+
+/// A temporary directory, deleted when dropped.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    /// Creates a directory holding the given files.
+    fn new<C: AsRef<[u8]>>(files: &[(&str, C)]) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let root = env::temp_dir().join(format!("astsizediff-{}-{id}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let directory = Self(root);
+        for (name, contents) in files {
+            let path = directory.0.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, contents).unwrap();
+        }
+        directory
+    }
+
+    fn path(&self, name: &str) -> String {
+        self.0.join(name).to_str().unwrap().into()
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Makes a file or directory unreadable, though it can still be seen, until dropped.
+struct Unreadable {
+    #[cfg(windows)]
+    _handle: fs::File,
+    #[cfg(unix)]
+    path: String,
+}
+
+impl Unreadable {
+    #[cfg(windows)]
+    fn new(path: &str) -> Self {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000; // Needed to open a directory.
+        let mut options = fs::OpenOptions::new();
+        options.read(true).share_mode(0);
+        options.custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+        Self {
+            _handle: options.open(path).unwrap(),
+        }
+    }
+
+    #[cfg(unix)]
+    fn new(path: &str) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0)).unwrap();
+        Self { path: path.into() }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Unreadable {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&self.path, fs::Permissions::from_mode(0o700));
+    }
+}
+
+/// Creates a link to a directory.
+fn link_directory(target: &str, link: &str) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    // Unlike a symbolic link, a junction needs no special privileges.
+    #[cfg(windows)]
+    assert!(
+        std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .args([link, target].map(|path| path.replace('/', "\\")))
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+}
+
+/// For tests that shouldn't read stdin.
+fn no_stdin() -> Result<String> {
+    panic!("stdin should not be read")
+}
+
+fn run(args: &[&str]) -> String {
+    inner_main(args, no_stdin, false).unwrap()
+}
+
+/// Runs with arguments that should fail to read something.
+fn assert_unreadable(args: &[&str]) {
+    let error = inner_main(args, no_stdin, false).unwrap_err();
+    assert!(
+        error.is::<io::Error>() || error.is::<ignore::Error>(),
+        "{error:?}"
+    );
+}
+
+/// Counts the nodes of a file with the given name.
+fn count(name: &str, source: &str) -> String {
+    let dir = TempDir::new(&[(name, source)]);
+    run(&[&dir.path(name)]).trim_end().into()
+}
+
+/// Compares two versions of a file with the given name.
+fn diff(name: &str, before: &str, after: &str) -> String {
+    let (before, after) = (
+        TempDir::new(&[(name, before)]),
+        TempDir::new(&[(name, after)]),
+    );
+    run(&[&before.path(name), &after.path(name)])
+        .trim_end()
+        .into()
+}
+
+/// Compares two directories holding the given files.
+fn compare(before: &[(&str, &str)], after: &[(&str, &str)]) -> String {
+    let (before, after) = (TempDir::new(before), TempDir::new(after));
+    run(&[&before.path(""), &after.path("")])
+}
+
+// Arguments and output
+
+#[test]
+fn one_file_is_counted() {
+    let dir = TempDir::new(&[("a.py", "x = 1\n")]);
+    let path = dir.path("a.py");
+    assert_eq!(run(&[&path]), "3\n");
+    assert_eq!(run(&["--", &path]), "3\n");
+    assert_eq!(
+        run(&["--summary", &path]),
+        "a.py | 3\n1 file, 3 nodes total\n"
+    );
+}
+
+#[test]
+fn stdin_is_counted() {
+    let count = |text: &str| inner_main(&[], || Ok(text.into()), false).unwrap();
+    assert_eq!(count("#!/usr/bin/env python\nx = 1\n"), "3\n");
+    assert_eq!(count("hello"), "<unsupported>\n");
+    assert_eq!(
+        inner_main(&["--summary"], || Ok("hello".into()), false).unwrap(),
+        "- | <unsupported>\n1 file, <unsupported> nodes total\n"
+    );
+}
+
+#[test]
+fn one_directory_is_counted() {
+    let dir = TempDir::new(&[("a.py", "x = 1\n"), ("lib/b.py", "y\n")]);
+    assert_eq!(
+        run(&[&dir.path("")]),
+        "a.py     | 3\nlib/b.py | 1\n2 files, 4 nodes total\n"
+    );
+    assert_eq!(run(&["--oneline", &dir.path("")]), "4\n");
+}
+
+#[test]
+fn ignored_files_and_the_git_directory_are_left_out() {
+    let dir = TempDir::new(&[
+        (".git/a.py", "x = 1\n"),
+        (".gitignore", "ignored.py\n"),
+        (".hidden.py", "x = 1\n"),
+        ("ignored.py", "x = 1\n"),
+    ]);
+    assert_eq!(
+        run(&[&dir.path("")]),
+        ".gitignore | <unsupported>\n.hidden.py | 3\n2 files, 3 nodes total\n"
+    );
+}
+
+#[test]
+fn two_files_are_compared() {
+    let dir = TempDir::new(&[("a.py", "x = 1\n"), ("b.py", "x = 2\ny\n")]);
+    let (a, b) = (dir.path("a.py"), dir.path("b.py"));
+    assert_eq!(run(&[&a, &b]), "+2 -1\n");
+    assert_eq!(run(&["--net", &a, &b]), "+1\n");
+    assert_eq!(run(&["--net", &b, &a]), "-1\n");
+    assert_eq!(run(&["--net", &a, &a]), "0\n");
+    assert_eq!(run(&[&a, &a]), "0\n");
+    assert_eq!(
+        run(&["--summary", &a, &b]),
+        "b.py | +2 -1\n1 changed file, +2 -1 nodes total\n"
+    );
+    assert_eq!(
+        inner_main(&[&a, &b], no_stdin, true).unwrap(),
+        "\x1b[32m+2\x1b[0m \x1b[31m-1\x1b[0m\n"
+    );
+}
+
+#[test]
+fn a_file_is_compared_with_a_directory() {
+    let dir = TempDir::new(&[("a.py", "x = 1\n"), ("dir/a.py", "x = 2\n")]);
+    assert_eq!(
+        run(&[&dir.path("a.py"), &dir.path("dir")]),
+        "a.py | +1 -1\n1 changed file, +1 -1 nodes total\n"
+    );
+}
+
+#[test]
+fn git_diff_driver_arguments_are_accepted() {
+    let dir = TempDir::new(&[("old", "x = 1\n"), ("new", "x = 2\ny\n")]);
+    let (old, new) = (dir.path("old"), dir.path("new"));
+    let diff = |old: &str, new: &str| run(&["a.py", old, "0", "100644", new, "0", "100644"]);
+    assert_eq!(diff(&old, &new), "+2 -1\n");
+    assert_eq!(diff("/dev/null", &new), "+4\n");
+    assert_eq!(diff(&old, "/dev/null"), "-3\n");
+    if cfg!(windows) {
+        assert_eq!(diff("NUL", &new), "+4\n");
+        assert_eq!(diff("nul:", &new), "+4\n");
+    }
+    assert_eq!(
+        run(&[
+            "a.py", &old, "0", "100644", &new, "0", "100644", "b.py", "info"
+        ]),
+        "+2 -1\n"
+    );
+    // A missing file is like an empty directory, and control characters in names are escaped.
+    assert_eq!(
+        run(&["--summary", "a\n.py", "/dev/null", "0", "0", &new, "0", "0"]),
+        "\"a\\n.py\" | +4\n1 changed file, +4 nodes total\n"
+    );
+}
+
+#[test]
+fn invalid_arguments_are_usage_errors() {
+    for args in [
+        &["--unknown"][..],
+        &["--summary", "--oneline"],
+        &["a", "b", "c"],
+    ] {
+        let error = inner_main(args, no_stdin, false).unwrap_err();
+        assert!(error.is::<UsageError>());
+        assert!(error.to_string().starts_with("usage: astsizediff"));
+    }
+}
+
+#[test]
+fn missing_files_are_errors() {
+    let dir = TempDir::new(&[("a.py", "x = 1\n")]);
+    let (missing, a) = (dir.path("--missing"), dir.path("a.py"));
+    for args in [&[&*missing][..], &[&missing, &a], &[&a, &missing]] {
+        assert_unreadable(args);
+        assert_unreadable(&[&["--summary"], args].concat());
+    }
+}
+
+#[test]
+fn unreadable_files_are_errors() {
+    let dir = TempDir::new(&[("a/a.py", "x = 1\n"), ("b/b.py", "y = 1\n")]);
+    let (a, b, file) = (dir.path("a"), dir.path("b"), dir.path("a/a.py"));
+    let _unreadable = Unreadable::new(&file);
+    assert_unreadable(&[&file]);
+    assert_unreadable(&[&a]);
+    // Both files are the same size, so they are read to see if one was moved.
+    assert_unreadable(&[&a, &b]);
+    assert_unreadable(&[&b, &a]);
+}
+
+#[test]
+fn unreadable_directories_are_errors() {
+    let dir = TempDir::new(&[("a/sub/a.py", "x = 1\n"), ("b/b.py", "y = 1\n")]);
+    let (a, b) = (dir.path("a"), dir.path("b"));
+    let _unreadable = Unreadable::new(&dir.path("a/sub"));
+    assert_unreadable(&[&a]);
+    assert_unreadable(&[&a, &b]);
+    assert_unreadable(&[&b, &a]);
+}
+
+#[test]
+fn unreadable_stdin_is_an_error() {
+    let broken = || Err(io::Error::from(io::ErrorKind::BrokenPipe).into());
+    let error = inner_main(&[], broken, false).unwrap_err();
+    assert!(error.is::<io::Error>());
+}
+
+#[test]
+fn paths_without_a_file_name_are_errors() {
+    let dir = TempDir::new(&[("a.py", "x = 1\n")]);
+    let a = dir.path("a.py");
+    for before in [&a, "/dev/null"] {
+        let args = ["..", before, "0", "0", &a, "0", "0"];
+        let error = inner_main(&args, no_stdin, false).unwrap_err();
+        assert!(error.is::<linguist::LinguistError>(), "{error:?}");
+    }
+}
+
+// Directories
+
+#[test]
+fn directories_show_only_changed_files() {
+    assert_eq!(
+        compare(
+            &[
+                ("changed.py", "x = 1\n"),
+                ("removed.py", "x = 1\n"),
+                ("same.py", "x = 1\n"),
+            ],
+            &[
+                ("added.py", "y\n"),
+                ("changed.py", "x = 2\n"),
+                ("same.py", "x = 1\n"),
+            ],
+        ),
+        "added.py   | +1\n\
+         changed.py | +1 -1\n\
+         removed.py | -3\n\
+         3 changed files, +2 -4 nodes total\n"
+    );
+    assert_eq!(
+        compare(&[("a.py", "x\n")], &[("a.py", "x\n")]),
+        "0 changed files, 0 nodes total\n"
+    );
+}
+
+#[test]
+fn identical_files_are_moved() {
+    assert_eq!(
+        compare(
+            &[("a.py", "x = 1\n"), ("same.py", "y = 2\n")],
+            &[("lib/b.py", "x = 1\n"), ("same.py", "y = 2\n")],
+        ),
+        "a.py     | moved to lib/b.py\n\
+         lib/b.py | moved from a.py\n\
+         2 changed files, 0 nodes total\n"
+    );
+}
+
+#[test]
+fn changed_files_are_not_moved() {
+    assert_eq!(
+        compare(&[("a.py", "x = 1\n")], &[("b.py", "x = 2\n")]),
+        "a.py | -3\nb.py | +3\n2 changed files, +3 -3 nodes total\n"
+    );
+}
+
+#[test]
+fn copies_are_not_moved() {
+    // The original still exists, or has already been paired with another file.
+    assert_eq!(
+        compare(
+            &[("a.py", "x = 1\n"), ("b.py", "y = 2\n")],
+            &[
+                ("a.py", "x = 1\n"),
+                ("c.py", "x = 1\n"),
+                ("d.py", "y = 2\n"),
+                ("e.py", "y = 2\n"),
+            ],
+        ),
+        "b.py | moved to d.py\n\
+         c.py | +3\n\
+         d.py | moved from b.py\n\
+         e.py | +3\n\
+         4 changed files, +6 nodes total\n"
+    );
+}
+
+#[test]
+fn links_to_directories_are_not_followed() {
+    let dir = TempDir::new(&[("a/a.py", "x\n"), ("b/a.py", "x\n"), ("target/b.py", "y\n")]);
+    let (a, b) = (dir.path("a"), dir.path("b"));
+    link_directory(&dir.path("target"), &dir.path("a/link"));
+    assert_eq!(
+        run(&[&a]),
+        "a.py | 1\nlink | <unsupported>\n2 files, 1 nodes total\n"
+    );
+    assert_eq!(
+        run(&[&a, &b]),
+        "link | <unsupported>\n1 changed file, <unsupported> nodes total\n"
+    );
+    // A link to something that doesn't exist is an error.
+    fs::remove_dir_all(dir.path("target")).unwrap();
+    assert_unreadable(&[&a]);
+    assert_unreadable(&[&a, &b]);
+    assert_unreadable(&[&b, &a]);
+}
+
+// Languages
+
+#[test]
+fn unknown_and_binary_files_are_unsupported() {
+    let dir = TempDir::new(&[
+        ("a.unknown", &b"hello"[..]),
+        ("nul.py", b"x = 1\0"),
+        ("utf16.py", b"\xff\xfex\0"),
+    ]);
+    for name in ["a.unknown", "nul.py", "utf16.py"] {
+        assert_eq!(run(&[&dir.path(name)]), "<unsupported>\n", "{name}");
+    }
+}
+
+#[test]
+fn the_language_of_either_side_is_used_if_the_other_is_unknown() {
+    let dir = TempDir::new(&[("a.py", "x = 1\n"), ("b.unknown", "x = 2\n")]);
+    let (a, b) = (dir.path("a.py"), dir.path("b.unknown"));
+    assert_eq!(run(&["a.py", &a, "0", "0", &b, "0", "0"]), "+1 -1\n");
+    let dir = TempDir::new(&[
+        ("old", "#!/usr/bin/env python\nx = 1\n"),
+        ("new", "x = 2\n"),
+    ]);
+    let (old, new) = (dir.path("old"), dir.path("new"));
+    assert_eq!(run(&["a", &old, "0", "0", &new, "0", "0"]), "+1 -1\n");
+    assert_eq!(run(&["a", &new, "0", "0", &old, "0", "0"]), "+1 -1\n");
+}
+
+#[test]
+fn typescript_in_a_tsx_file_can_contain_jsx() {
+    // The modeline makes this TypeScript rather than TSX.
+    let source = "// vim: ft=typescript\n<a />;\n";
+    assert_eq!(count("a.tsx", source), count("a.tsx", "<a />;\n"));
+}
+
+#[test]
+fn every_language_is_counted() {
+    let files = [
+        ("a.sh", "echo hi\n", 2),
+        ("a.c", "int x;\n", 3),
+        ("a.cs", "int x;\n", 3),
+        ("a.cpp", "int x;\n", 3),
+        ("a.h", "#include <iostream>\nclass Widget {};\n", 7),
+        ("a.clj", "(a b)\n", 4),
+        ("a.cmake", "set(A b)\n", 5),
+        ("a.css", "a { b: c; }\n", 7),
+        ("a.dart", "var x;\n", 3),
+        ("Dockerfile", "FROM a\n", 3),
+        ("a.go", "package a\n", 2),
+        ("a.hs", "x = y\n", 3),
+        ("a.hcl", "a = 1\n", 3),
+        ("a.html", "<p>a</p>\n", 7),
+        ("a.java", "class A {}\n", 4),
+        ("a.js", "a(b)\n", 4),
+        ("a.json", "[1]\n", 3),
+        ("a.jl", "x = 1\n", 3),
+        ("a.kt", "val x = 1\n", 4),
+        ("a.lua", "x = 1\n", 3),
+        ("Makefile", "A = b\n", 3),
+        ("a.md", "# A\n", 2),
+        ("a.matlab", "x = 1\n", 4),
+        ("a.ml", "let x = 1\n", 4),
+        ("a.mli", "val x : int\n", 4),
+        ("a.php", "<?php f();\n", 5),
+        ("a.ps1", "$x = 1\n", 3),
+        ("a.py", "x = 1\n", 3),
+        ("a.r", "x <- 1\n", 3),
+        ("a.rb", "x = 1\n", 3),
+        ("a.rs", "fn f() {}\n", 6),
+        ("a.scala", "val x = 1\n", 4),
+        ("a.sol", "contract A {}\n", 4),
+        ("a.toml", "a = 1\n", 3),
+        ("a.xml", "<a/>\n", 3),
+        ("a.yaml", "a: 1\n", 3),
+        ("a.zig", "const x = 1;\n", 5),
+        ("a.fs", "let x = 1\n", 4),
+        ("a.fsi", "val x : int\n", 4),
+        ("a.bzl", "x = 1\n", 3),
+        ("a.ts", "let x: y;\n", 5),
+        ("a.tsx", "<a />;\n", 4),
+        ("a.swift", "let x = 1\n", 4),
+        ("a.pl", "use strict;\nmy $x = 1;\n", 9),
+        ("a.m", "#import <A.h>\n@interface A\n@end\n", 5),
+        ("a.sql", "SELECT a;\n", 3),
+        ("a.ex", "x = 1\n", 3),
+        ("a.erl", "-module(a).\n", 6),
+        ("a.f90", "program a\nend program a\n", 5),
+        ("a.f", "      program a\n      end\n", 3),
+        ("a.nix", "{ a = 1; }\n", 6),
+        ("a.proto", "syntax = \"proto3\";\n", 6),
+    ];
+    let failures: Vec<String> = files
+        .iter()
+        .filter_map(|&(name, source, expected)| {
+            let actual = count(name, source);
+            (actual != expected.to_string()).then(|| format!("{name}: {actual} != {expected}"))
+        })
+        .collect();
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+// Counting and comparing nodes
+
+#[test]
+fn only_nodes_with_their_own_text_are_counted() {
+    // foo ( a , b )
+    assert_eq!(count("a.ts", "foo(a,b)"), "6");
+    // foo ( a ) ( b )
+    assert_eq!(count("a.ts", "foo(a)(b)"), "7");
+    assert_eq!(diff("a.ts", "foo(a,b)", "foo(a)(b)"), "+2 -1");
+    assert_eq!(count("a.ts", ""), "0");
+}
+
+#[test]
+fn parents_with_their_own_text_are_counted() {
+    // < a b = " x & amp ; y " />, where AttValue has children but also owns x and y.
+    assert_eq!(count("a.xml", "<a b=\"x&amp;y\"/>"), "12");
+}
+
+#[test]
+fn comments_are_not_counted() {
+    assert_eq!(count("a.py", "# a comment\nx = 1\n"), "3");
+    assert_eq!(diff("a.py", "x = 1  # old\n", "x = 1  # new\n"), "0");
+    assert_eq!(diff("a.py", "x = 1\n", "# added\nx = 1\n"), "0");
+    assert_eq!(count("a.js", "/* a */ // b\n"), "0");
+    assert_eq!(count("a.xml", "<!-- a --><a/>"), count("a.xml", "<a/>"));
+    assert_eq!(count("a.md", "<!-- a -->\n"), "0");
+    assert_eq!(count("a.md", "<!-- a\n"), "0");
+    assert_ne!(count("a.md", "<!-- a --> b\n"), "0");
+    assert_ne!(count("a.md", "<p>a</p>\n"), "0");
+    // SQL's COMMENT keyword is not a comment: COMMENT ON TABLE a IS 'b' ;
+    assert_eq!(count("a.sql", "COMMENT ON TABLE a IS 'b';\n"), "7");
+}
+
+#[test]
+fn whitespace_between_tokens_is_ignored() {
+    let before = "fn f(x: i32) -> i32 {\n    if x > 0 {\n        g(x, 1)\n    } else {\n        0\n    }\n}\n";
+    let after = "fn f(x: i32) -> i32 {\n  if x > 0 { g(x,1) } else { 0 }\n}\n";
+    assert_eq!(diff("a.rs", before, after), "0");
+}
+
+#[test]
+fn whitespace_inside_tokens_is_significant() {
+    assert_eq!(diff("a.py", "x = \"a b\"\n", "x = \"ab\"\n"), "+1 -1");
+}
+
+#[test]
+fn inserting_a_statement_counts_only_that_statement() {
+    let (before, after) = ("a = 1\nc = 3\n", "a = 1\nb = 2\nc = 3\n");
+    assert_eq!(diff("a.py", before, after), "+3");
+    assert_eq!(diff("a.py", after, before), "-3");
+}
+
+#[test]
+fn moving_a_statement_counts_it_once_each_way() {
+    assert_eq!(
+        diff("a.py", "a = 1\nb = 2\nc = 3\n", "b = 2\nc = 3\na = 1\n"),
+        "+3 -3"
+    );
+}
+
+#[test]
+fn wrapping_code_counts_only_the_wrapper() {
+    // if ( c ) { }
+    assert_eq!(
+        diff("a.ts", "foo(a, b);\n", "if (c) {\n  foo(a, b);\n}\n"),
+        "+6"
+    );
+}
+
+#[test]
+fn deep_nesting_is_fast() {
+    let depth = 20_000;
+    let nested = |value| format!("{}{value}{}", "[".repeat(depth), "]".repeat(depth));
+    let start = Instant::now();
+    assert_eq!(diff("a.json", &nested("1"), &nested("2")), "+1 -1");
+    assert!(
+        start.elapsed() < Duration::from_secs(5),
+        "took {:?}",
+        start.elapsed()
+    );
+}
