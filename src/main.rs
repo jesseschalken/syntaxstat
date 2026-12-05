@@ -13,12 +13,13 @@ use std::{
 
 use diff::{Delta, diff_trees};
 use ignore::WalkBuilder;
+use rayon::prelude::*;
 use tree_sitter::{Language, Node, Parser, Tree};
 
 const USAGE: &str = "usage: astsizediff [--summary | --oneline] [--net] [--] [PATH [PATH]]
        astsizediff [OPTIONS] [--] PATH OLD_FILE OLD_HEX OLD_MODE NEW_FILE NEW_HEX NEW_MODE [NEW_PATH RENAME_INFO]";
 
-type Result<T> = std::result::Result<T, Box<dyn Error>>;
+type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 #[derive(Clone)]
 enum Source {
@@ -196,10 +197,8 @@ fn compare_listings(
     format: &Format,
     oneline: bool,
 ) -> Result<String> {
-    let mut rows = Vec::new();
-    let mut total = Delta::default();
-    let mut supported = false;
-    for relative in before.keys().chain(after.keys()).collect::<BTreeSet<_>>() {
+    // Returns `None` if the file is unchanged.
+    let compare = |relative: &PathBuf| -> Result<Option<Option<Delta>>> {
         let load = |files: &BTreeMap<PathBuf, Source>| -> Result<Side> {
             Ok(match files.get(relative) {
                 Some(source) => Some((relative.as_path(), source.load()?)),
@@ -210,9 +209,24 @@ fn compare_listings(
         if let (Some((_, Some(before))), Some((_, Some(after)))) = (&before, &after)
             && before == after
         {
-            continue;
+            return Ok(None);
         }
-        let value = measure(before, after)?;
+        measure(before, after).map(Some)
+    };
+    let names: BTreeSet<_> = before.keys().chain(after.keys()).collect();
+    // Collecting keeps the files in order.
+    let values = names
+        .into_par_iter()
+        .map(|relative| Ok((relative, compare(relative)?)))
+        .collect::<Result<Vec<_>>>()?;
+
+    let mut rows = Vec::new();
+    let mut total = Delta::default();
+    let mut supported = false;
+    for (relative, value) in values {
+        let Some(value) = value else {
+            continue;
+        };
         if let Some(delta) = value {
             supported = true;
             total.added += delta.added;
