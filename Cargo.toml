@@ -58,7 +58,7 @@ tree-sitter-hcl = "1.1.0"
 tree-sitter-nix = "0.3.0"
 tree-sitter-solidity = "1.2.13"
 tree-sitter-proto = "0.6.0"
-linguist = { git = "https://github.com/jesseschalken/linguist", rev = "3c1033840452e60a5582fbead943a27456ee2eb6" }
+linguist = "0.1.19"
 similar = "3.2.1"
 ignore = "0.4.35"
 rayon = "1.12.0"

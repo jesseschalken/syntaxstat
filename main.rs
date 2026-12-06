@@ -33,6 +33,38 @@ impl fmt::Display for UsageError {
 
 impl Error for UsageError {}
 
+/// Languages to prefer when Linguist finds several for a file, most preferred first. A language
+/// is only listed if Linguist would otherwise put a less likely one first. Some are unsupported,
+/// so that their files are not parsed as another language.
+const DEFAULT_LANGUAGES: [&str; 26] = [
+    "AL",                 // .al, over Perl
+    "JSON with Comments", // .eslintrc, over YAML
+    "RPM Spec",           // .spec, over Python
+    "Reason",             // .re, over C++
+    "Slice",              // .ice, over JSON
+    "Tact",               // .tact, over JSON
+    "Yacc",               // .yy, over JSON
+    "C",                  // .h, over C++
+    "JavaScript",         // .es, over Erlang, and .frag and .gs, over GLSL
+    "JSON",               // .releaserc, over YAML
+    "Scala",              // .sc, over SuperCollider
+    "SuperCollider",      // .scd, over Markdown
+    "Markdown",           // .md, over GCC Machine Description
+    "Perl",               // .fcgi, over Lua
+    "C++",                // .inc, over Assembly
+    "PHP",                // .php, over Hack
+    "Objective-C",        // .m, over MATLAB
+    "Rust",               // .rs, over RenderScript
+    "SQL",                // .sql, over PLSQL
+    "HTML",               // .html, over Ecmarkup
+    "YAML",               // .yaml and .yml, over MiniYAML
+    "Fortran",            // .f, .for and .fpp, over Forth
+    "Lex",                // .l, over Common Lisp
+    "Puppet",             // .pp, over Pascal
+    "Solidity",           // .sol, over Gerber Image
+    "Starlark",           // .star, over STAR
+];
+
 /// Matches the name of a language to its grammar. The first arms are written out in full, and
 /// the rest are for languages whose name is a single word and whose crate has one grammar.
 macro_rules! grammar {
@@ -326,9 +358,27 @@ fn inner_main(
                     let language = match path.rsplit('.').next() {
                         Some("dts" | "dtsi" | "dtso" | "its") => Some("Device Tree"),
                         Some("nwk" | "nh" | "nhx") => Some("Newick"),
-                        _ => linguist::detect_language(&*path, Some(source))?
-                            .first()
-                            .map(|language| language.name),
+                        _ => linguist::detect_language(&*path, Some(source))
+                            .or_else(|error| match &error {
+                                // Very long lines can exceed the backtracking limit of
+                                // Linguist's regexes. Only the message tells this apart from
+                                // an invalid regex.
+                                linguist::LinguistError::InvalidRegex { error: message, .. }
+                                    if message.contains("backtracking count exceeded") =>
+                                {
+                                    let start = &source[..source.floor_char_boundary(1000)];
+                                    linguist::detect_language(&*path, Some(start))
+                                }
+                                _ => Err(error),
+                            })?
+                            .iter()
+                            .map(|language| language.name)
+                            .min_by_key(|name| {
+                                DEFAULT_LANGUAGES
+                                    .iter()
+                                    .position(|default| default == name)
+                                    .unwrap_or(DEFAULT_LANGUAGES.len())
+                            }),
                     };
 
                     if let Some(language) = language {

@@ -435,6 +435,32 @@ fn ambiguous_php_and_solidity_files_are_counted() {
 }
 
 #[test]
+fn ambiguous_files_are_the_most_likely_language() {
+    for (name, same_as, source) in [
+        ("a.h", "a.c", "int x;\n"),
+        ("a.md", "a.markdown", "a *b*\n"),
+        ("a.yml", "a.yaml", "a: 1\n"),
+        ("a.f", "a.f90", "      end\n"),
+        ("a.gs", "a.js", "a(b)\n"),
+    ] {
+        assert_eq!(count(name, source), count(same_as, source), "{name}");
+    }
+    // Reason, not C++.
+    assert_eq!(count("a.re", "x;\n"), "<unsupported>");
+}
+
+#[test]
+fn very_long_lines_are_counted() {
+    // Linguist's regexes fail on these.
+    let long = format!("{}{}", "[".repeat(200_000), "]".repeat(200_000));
+    assert!(linguist::detect_language("a.json", Some(&long)).is_err());
+    assert_eq!(count("a.json", &long), "400000");
+    let script = format!("#!/usr/bin/env python3\nx = {long}\n");
+    assert!(linguist::detect_language("a", Some(&script)).is_err());
+    assert_ne!(count("a", &script), "<unsupported>");
+}
+
+#[test]
 fn typescript_in_a_tsx_file_can_contain_jsx() {
     // The modeline makes this TypeScript rather than TSX.
     let source = "// vim: ft=typescript\n<a />;\n";
