@@ -488,8 +488,8 @@ fn inner_main(
                 return Ok((name, None));
             };
 
-            let [old, new] =
-                [0, 1].map(|i| slices(sources[i], languages[i].unwrap_or(fallback).into()));
+            let side = |i: usize| slices(sources[i], languages[i].unwrap_or(fallback).into());
+            let (old, new) = rayon::join(|| side(0), || side(1));
 
             let mut delta = [old.len(), new.len()];
             // Patience gives smaller diffs than the default Myers, whose heuristics kick in on
