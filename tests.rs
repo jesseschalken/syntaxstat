@@ -570,6 +570,21 @@ fn every_language_is_counted() {
         ("a.ipynb", "[1]\n", 3),
         ("a.arb", "[1]\n", 3),
         ("a.gradle.kts", "val x = 1\n", 4),
+        ("a.ll", "@a = global i32 1 ; b\n", 5),
+        ("a.mlir", "func.func @f() {\n  return // a\n}\n", 8),
+        ("Kconfig", "# a\ncomment \"b c\"\n", 4),
+        ("Kconfig.debug", "config A\n\tbool \"b\"\n", 6),
+        ("a.hlsl", "float4 a; // b\n", 3),
+        ("a.cu", "__global__ void f() {}\n", 7),
+        ("a.hip", "__global__ void f() {}\n", 7),
+        ("a.gd", "var x = 1 # a\n", 4),
+        ("a.rst", "a *b c*\n\n.. d\n", 2),
+        ("a.ini", "; a\n[b]\nc = d e\n", 6),
+        (".editorconfig", "root = true\n", 3),
+        ("a.bat", "rem a\nset X=1\n", 4),
+        ("go.mod", "module a.b/c // d\n\ngo 1.22\n", 4),
+        ("go.sum", "a.b/c v1.0.0 h1:a=\n", 10),
+        ("requirements.txt", "a>=2.0 # b\n", 3),
     ];
     let failures: Vec<String> = files
         .iter()
@@ -623,10 +638,12 @@ fn whitespace_between_tokens_is_ignored() {
     let before = "fn f(x: i32) -> i32 {\n    if x > 0 {\n        g(x, 1)\n    } else {\n        0\n    }\n}\n";
     let after = "fn f(x: i32) -> i32 {\n  if x > 0 { g(x,1) } else { 0 }\n}\n";
     assert_eq!(diff("a.rs", before, after), "0");
+    assert_eq!(diff("a.ini", "a=b c\n", "a = b c\n"), "0");
 }
 
 #[test]
 fn whitespace_inside_tokens_is_significant() {
+    assert_eq!(diff("a.ini", "a = b c\n", "a = bc\n"), "+1 -1");
     assert_eq!(diff("a.py", "x = \"a b\"\n", "x = \"ab\"\n"), "+1 -1");
 }
 
@@ -655,6 +672,12 @@ fn whitespace_around_escapes_in_strings_is_significant() {
             "/ { a = \"\\n \\n\"; };\n",
         ),
         ("a.fish", "a \"$b$c\"\n", "a \"$b $c\"\n"),
+        ("a.gd", "var x = \"\\n\\n\"\n", "var x = \"\\n \\n\"\n"),
+        (
+            "a.mlir",
+            "\"a\"() {b = \"\\n\\n\"} : () -> ()\n",
+            "\"a\"() {b = \"\\n \\n\"} : () -> ()\n",
+        ),
         ("a.lisp", "(a \"~a~a\")\n", "(a \"~a ~a\")\n"),
         ("a.lua", "x = \"\\n\\n\"\n", "x = \"\\n \\n\"\n"),
         ("a.md", "*a*`b`\n", "*a* `b`\n"),

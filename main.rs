@@ -115,9 +115,10 @@ fn slices(source: &str, language: tree_sitter::Language) -> Vec<&str> {
 
         // Most grammars call comments `comment`, `line_comment`, `block_comment` or similar, and
         // XML calls them `Comment`. The exception is SQL's `keyword_comment`, which is the
-        // keyword in `COMMENT ON TABLE`. LaTeX also uses `comment` for the text of a
-        // `verbatim` environment.
+        // keyword in `COMMENT ON TABLE`. Other keywords, such as Kconfig's `comment "..."`, are
+        // not named nodes. LaTeX also uses `comment` for the text of a `verbatim` environment.
         if kind.ends_with("omment")
+            && node.is_named()
             && kind != "keyword_comment"
             && parent != "verbatim_environment"
             || matches!(
@@ -147,6 +148,7 @@ fn slices(source: &str, language: tree_sitter::Language) -> Vec<&str> {
         // where whitespace is only layout. The kinds listed are those that can have children as
         // well as literal text of their own, and the languages are those where they do.
         let literal = node.child_count() == 0
+            && kind != "setting_value" // INI: value, with the space after the `=`
             || matches!(
                 kind,
                 "AttValue" // XML: attribute value, around `&amp;`
@@ -166,6 +168,7 @@ fn slices(source: &str, language: tree_sitter::Language) -> Vec<&str> {
                     | "interpolated_string" // Scala: `s"..."`, around `$x` and `${...}`
                     | "link_title" // Markdown: `"..."` in `[name]: url "..."`, around punctuation
                     | "quoted_element" // CMake: `"..."`, around `${...}` and escapes
+                    | "quoted_string" // Pip requirements: `'...'` and `"..."`
                     | "quoted_template" // HCL: `"..."`, for the spaces around `${...}`
                     | "regex" // Racket: `#rx"..."` and `#px"..."`
                     | "regexp_content" // Perl: `m/.../` and `qr/.../`, around `$x` and escapes
@@ -174,7 +177,8 @@ fn slices(source: &str, language: tree_sitter::Language) -> Vec<&str> {
                     | "single_quote_scalar" // YAML: `'...'`, around `''`
                     | "single_quote_string" // Fish: `'...'`, around escapes
                     | "str_lit" // Common Lisp: `"..."`, around `format` directives such as `~a`
-                    // F#, Makefile, Protocol Buffer, Racket, Scala, Scheme, Solidity and TOML: `"..."`
+                    // F#, GDScript, Makefile, Protocol Buffer, Racket, Scala, Scheme, Solidity and
+                    // TOML: `"..."`
                     | "string"
                     | "string_content" // Lua, OCaml, Perl, Python, R and Starlark: inside `"..."`
             )
@@ -182,6 +186,7 @@ fn slices(source: &str, language: tree_sitter::Language) -> Vec<&str> {
             || matches!(
                 (root, kind),
                 ("document", "string_literal") // Device Tree: `"..."`, around escapes
+                    | ("toplevel", "string_literal") // MLIR: `"..."`, around escapes
                     | ("makefile", "text") // Makefile: value or argument, around `$(...)`
             );
 
@@ -396,6 +401,12 @@ fn inner_main(
                         Some("nwk" | "nh" | "nhx") => Some("Newick"),
                         Some("ilproj") => Some("XML"),
                         Some("arb") => Some("JSON"),
+                        _ if Path::new(&*path)
+                            .file_prefix()
+                            .is_some_and(|name| name == "Kconfig") =>
+                        {
+                            Some("Kconfig")
+                        }
                         _ => linguist::detect_language(&*path, Some(source))
                             .or_else(|error| match &error {
                                 // Very long lines can exceed the backtracking limit of
@@ -434,6 +445,8 @@ fn inner_main(
                                 "Fortran Free Form" => tree_sitter_fortran::LANGUAGE,
                                 "C#" => tree_sitter_c_sharp::LANGUAGE,
                                 "C++" => tree_sitter_cpp::LANGUAGE,
+                                "Cuda" | "HIP" => tree_sitter_cuda::LANGUAGE,
+                                "HLSL" => tree_sitter_hlsl::LANGUAGE_HLSL,
                                 "Objective-C" => tree_sitter_objc::LANGUAGE,
                                 "Protocol Buffer" => tree_sitter_proto::LANGUAGE,
                                 "Apex" => tree_sitter_sfapex::apex::LANGUAGE,
@@ -445,9 +458,14 @@ fn inner_main(
                                 "JSON" | "JSON with Comments" | "Jupyter Notebook" | "OASv2-json" | "OASv3-json" => tree_sitter_json::LANGUAGE,
                                 "YAML" | "OASv2-yaml" | "OASv3-yaml" => tree_sitter_yaml::LANGUAGE,
                                 "Kotlin" | "Gradle Kotlin DSL" => tree_sitter_kotlin_ng::LANGUAGE,
+                                "INI" | "EditorConfig" => tree_sitter_ini::LANGUAGE,
+                                "Go Module" => tree_sitter_gomod_orchard::LANGUAGE,
+                                "Go Checksums" => tree_sitter_gosum_orchard::LANGUAGE,
+                                "Pip Requirements" => tree_sitter_requirements::LANGUAGE,
                                 "fish" => unsafe { LanguageFn::from_raw(tree_sitter_fish) },
                             }
                             Shell tree_sitter_bash
+                            Batchfile tree_sitter_batch
                             C tree_sitter_c
                             Clojure tree_sitter_clojure_orchard
                             CMake tree_sitter_cmake
@@ -492,6 +510,11 @@ fn inner_main(
                             Racket tree_sitter_racket
                             Scheme tree_sitter_scheme
                             VHDL tree_sitter_vhdl
+                            GDScript tree_sitter_gdscript
+                            Kconfig tree_sitter_kconfig
+                            LLVM tree_sitter_llvm
+                            MLIR tree_sitter_mlir
+                            reStructuredText tree_sitter_rst
                         ));
                     }
                 }
