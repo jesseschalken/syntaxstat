@@ -163,7 +163,7 @@ fn inner_main(
     }
 
     // The contents of each file before and after.
-    let mut files = BTreeMap::new();
+    let mut files: BTreeMap<std::path::PathBuf, [Option<Vec<u8>>; 2]> = BTreeMap::new();
     // The name and location of each side.
     let side = |path| {
         (
