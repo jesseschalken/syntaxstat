@@ -349,9 +349,18 @@ fn inner_main(
 
     let list = summary || any_dir;
 
-    let deltas = files
-        .par_iter()
+    let mut changed: Vec<_> = files
+        .iter()
         .filter(|(name, [old, new])| !(rows.contains_key(name) || list && old == new))
+        .collect();
+    // Start the largest files first, so that the other threads are not left waiting for them.
+    changed.sort_by_key(|(_, contents)| {
+        std::cmp::Reverse(contents.iter().flatten().map(Vec::len).sum::<usize>())
+    });
+
+    let deltas = changed
+        .into_iter()
+        .par_bridge()
         .map(|(name, contents)| {
             // A missing file is the same as an empty one.
             let (mut sources, mut languages) = ([""; 2], [None; 2]);
