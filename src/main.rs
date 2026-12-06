@@ -1,5 +1,3 @@
-mod detection_rules;
-mod diff;
 #[cfg(test)]
 mod tests;
 
@@ -12,9 +10,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use diff::{Delta, diff_trees};
 use ignore::WalkBuilder;
 use rayon::prelude::*;
+use similar::{Algorithm, DiffTag, capture_diff_slices};
 use tree_sitter::{Language, Node, Parser, Tree};
 
 const USAGE: &str = "usage: astsizediff [--summary | --oneline] [--net] [--] [PATH [PATH]]
@@ -52,6 +50,12 @@ fn is_null(path: &Path) -> bool {
     let name = path.as_os_str();
     path == "/dev/null"
         || cfg!(windows) && (name.eq_ignore_ascii_case("nul") || name.eq_ignore_ascii_case("nul:"))
+}
+
+#[derive(Default, Clone, Copy)]
+struct Delta {
+    added: u64,
+    removed: u64,
 }
 
 struct Format {
@@ -114,6 +118,75 @@ fn load_text(side: Side<'_>) -> Option<Option<(&Path, String)>> {
     Some(Some((name, text)))
 }
 
+/// Finds the grammar for a file, if its language is known and supported.
+fn detect_language(path: &Path, source: &str) -> linguist::Result<Option<Language>> {
+    let candidates = linguist::detect_language(path, Some(source))?;
+    let Some(candidate) = candidates.first() else {
+        return Ok(None);
+    };
+    let language = match candidate.name {
+        "Shell" => tree_sitter_bash::LANGUAGE,
+        "C" => tree_sitter_c::LANGUAGE,
+        "C#" => tree_sitter_c_sharp::LANGUAGE,
+        "C++" => tree_sitter_cpp::LANGUAGE,
+        "Clojure" => tree_sitter_clojure_orchard::LANGUAGE,
+        "CMake" => tree_sitter_cmake::LANGUAGE,
+        "CSS" => tree_sitter_css::LANGUAGE,
+        "Dart" => tree_sitter_dart::LANGUAGE,
+        "Dockerfile" => tree_sitter_dockerfile_orchard::LANGUAGE,
+        "Go" => tree_sitter_go::LANGUAGE,
+        "Haskell" => tree_sitter_haskell::LANGUAGE,
+        "HCL" => tree_sitter_hcl::LANGUAGE,
+        "HTML" => tree_sitter_html::LANGUAGE,
+        "Java" => tree_sitter_java::LANGUAGE,
+        "JavaScript" => tree_sitter_javascript::LANGUAGE,
+        "JSON" => tree_sitter_json::LANGUAGE,
+        "Julia" => tree_sitter_julia::LANGUAGE,
+        "Kotlin" => tree_sitter_kotlin_ng::LANGUAGE,
+        "Lua" => tree_sitter_lua::LANGUAGE,
+        "Makefile" => tree_sitter_make::LANGUAGE,
+        "Markdown" => tree_sitter_md::LANGUAGE,
+        "MATLAB" => tree_sitter_matlab::LANGUAGE,
+        "OCaml" if path.extension().is_some_and(|ext| ext == "mli") => {
+            tree_sitter_ocaml::LANGUAGE_OCAML_INTERFACE
+        }
+        "OCaml" => tree_sitter_ocaml::LANGUAGE_OCAML,
+        "PHP" => tree_sitter_php::LANGUAGE_PHP,
+        "PowerShell" => tree_sitter_powershell::LANGUAGE,
+        "Python" => tree_sitter_python::LANGUAGE,
+        "R" => tree_sitter_r::LANGUAGE,
+        "Ruby" => tree_sitter_ruby::LANGUAGE,
+        "Rust" => tree_sitter_rust::LANGUAGE,
+        "Scala" => tree_sitter_scala::LANGUAGE,
+        "Solidity" => tree_sitter_solidity::LANGUAGE,
+        "TOML" => tree_sitter_toml_ng::LANGUAGE,
+        "XML" => tree_sitter_xml::LANGUAGE_XML,
+        "YAML" => tree_sitter_yaml::LANGUAGE,
+        "Zig" => tree_sitter_zig::LANGUAGE,
+        "F#" if path.extension().is_some_and(|ext| ext == "fsi") => {
+            tree_sitter_fsharp::LANGUAGE_SIGNATURE
+        }
+        "F#" => tree_sitter_fsharp::LANGUAGE_FSHARP,
+        "Starlark" => tree_sitter_starlark::LANGUAGE,
+        "TypeScript" if path.extension().is_some_and(|ext| ext == "tsx") => {
+            tree_sitter_typescript::LANGUAGE_TSX
+        }
+        "TypeScript" => tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
+        "TSX" => tree_sitter_typescript::LANGUAGE_TSX,
+        "Swift" => tree_sitter_swift::LANGUAGE,
+        "Perl" => tree_sitter_perl::LANGUAGE,
+        "Objective-C" => tree_sitter_objc::LANGUAGE,
+        "SQL" => tree_sitter_sequel::LANGUAGE,
+        "Elixir" => tree_sitter_elixir::LANGUAGE,
+        "Erlang" => tree_sitter_erlang::LANGUAGE,
+        "Fortran" | "Fortran Free Form" => tree_sitter_fortran::LANGUAGE,
+        "Nix" => tree_sitter_nix::LANGUAGE,
+        "Protocol Buffer" => tree_sitter_proto::LANGUAGE,
+        _ => return Ok(None),
+    };
+    Ok(Some(language.into()))
+}
+
 fn parse(source: &str, language: &Language) -> Tree {
     let mut parser = Parser::new();
     parser
@@ -124,13 +197,101 @@ fn parse(source: &str, language: &Language) -> Tree {
         .expect("parsing only fails without a language or when cancelled")
 }
 
+fn is_comment(node: Node, source: &str) -> bool {
+    let kind = node.kind();
+    // SQL's COMMENT keyword is code, even though its node has this suffix.
+    kind.ends_with("_comment") && kind != "keyword_comment"
+        || matches!(
+            kind,
+            "comment" | "pod" | "marginalia" | "Comment" | "haddock" | "xml_doc" | "dis_expr"
+        )
+        || kind == "prolog"
+            && node
+                .children(&mut node.walk())
+                .all(|child| child.kind() == "Comment")
+        || kind == "html_block"
+            && source.get(node.byte_range()).is_some_and(|text| {
+                let text = text.trim_start();
+                text.starts_with("<!--")
+                    && text
+                        .split_once("-->")
+                        .is_none_or(|(_, rest)| rest.trim().is_empty())
+            })
+}
+
+/// Splits a tree into the pieces of source text owned by each node, in source order, leaving
+/// out comments. A leaf owns all of its text. Any other node owns the text between its
+/// children, which is trimmed and dropped if it is only whitespace.
+fn slices<'a>(root: Node, source: &'a str) -> Vec<&'a str> {
+    fn push_gap<'a>(slices: &mut Vec<&'a str>, source: &'a str, start: usize, end: usize) {
+        let text = source.get(start..end).unwrap_or_default().trim();
+        if !text.is_empty() {
+            slices.push(text);
+        }
+    }
+
+    let mut slices = Vec::new();
+    let mut cursor = root.walk();
+    // Everything before this offset has been handled.
+    let mut position = root.start_byte();
+    loop {
+        let node = cursor.node();
+        push_gap(&mut slices, source, position, node.start_byte());
+        position = position.max(node.start_byte());
+        if !is_comment(node, source) {
+            if cursor.goto_first_child() {
+                continue;
+            }
+            let text = source.get(node.byte_range()).unwrap_or_default();
+            if !text.is_empty() {
+                slices.push(text);
+            }
+        }
+        position = position.max(node.end_byte());
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return slices;
+            }
+            let end = cursor.node().end_byte();
+            push_gap(&mut slices, source, position, end);
+            position = position.max(end);
+        }
+    }
+}
+
+/// Counts the slices added and removed between two trees, either of which may be missing.
+fn diff_trees(before: Option<(Node, &str)>, after: Option<(Node, &str)>) -> Delta {
+    let before = before.map(|(root, source)| slices(root, source));
+    let after = after.map(|(root, source)| slices(root, source));
+    let (before, after) = match (before, after) {
+        (Some(before), Some(after)) => (before, after),
+        (before, after) => {
+            return Delta {
+                added: after.map_or(0, |slices| slices.len() as u64),
+                removed: before.map_or(0, |slices| slices.len() as u64),
+            };
+        }
+    };
+    let mut delta = Delta::default();
+    // Patience gives smaller diffs than the default Myers, whose heuristics kick in on long
+    // lists, and is about as fast. RawMyers is minimal but far too slow on large rewrites.
+    for op in capture_diff_slices(Algorithm::Patience, &before, &after) {
+        let (tag, old, new) = op.as_tag_tuple();
+        if tag != DiffTag::Equal {
+            delta.removed += old.len() as u64;
+            delta.added += new.len() as u64;
+        }
+    }
+    delta
+}
+
 fn measure(before: Side, after: Side) -> Result<Option<Delta>> {
     let (Some(before), Some(after)) = (load_text(before), load_text(after)) else {
         return Ok(None);
     };
     let detect = |side: &Option<(&Path, String)>| -> Result<Option<Language>> {
         Ok(match side {
-            Some((name, text)) => detection_rules::detect(name, text)?,
+            Some((name, text)) => detect_language(name, text)?,
             None => None,
         })
     };
