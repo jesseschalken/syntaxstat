@@ -442,6 +442,23 @@ fn typescript_in_a_tsx_file_can_contain_jsx() {
 }
 
 #[test]
+fn each_file_is_parsed_by_its_own_name() {
+    // <a/> is JSX in a .js file but not in a .ts file.
+    let dir = TempDir::new(&[("a.js", "x = <a/>;\n"), ("b.ts", "x;\n")]);
+    let (a, b) = (dir.path("a.js"), dir.path("b.ts"));
+    assert_eq!(count("a.js", "x = <a/>;\n"), "6");
+    assert_eq!(run(&[&a, &b]), "-4\n");
+    assert_eq!(
+        run(&["--summary", &a, &b]),
+        "b.ts | -4\n1 changed file, -4 nodes total\n"
+    );
+    assert_eq!(
+        run(&["--summary", &a, "/dev/null"]),
+        "null | -6\n1 changed file, -6 nodes total\n"
+    );
+}
+
+#[test]
 fn every_language_is_counted() {
     let files = [
         ("a.sh", "echo hi\n", 2),
