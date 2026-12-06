@@ -300,8 +300,11 @@ fn inner_main(
                     sides[1].0.into()
                 };
 
-                let contents = if location.metadata()?.is_file() {
-                    std::fs::read(location)?
+                // Errors from `ignore` include the path, but those from `std` don't.
+                let with_path = |error| format!("{}: {error}", display(location));
+
+                let contents = if location.metadata().map_err(with_path)?.is_file() {
+                    std::fs::read(location).map_err(with_path)?
                 } else {
                     // Unsupported, because of the NUL, and different from any other.
                     format!("\0{location:?}").into()

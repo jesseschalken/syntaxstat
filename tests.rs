@@ -102,13 +102,11 @@ fn run(args: &[&str]) -> String {
     inner_main(args, &no_stdin, false).unwrap()
 }
 
-/// Runs with arguments that should fail to read something.
-fn assert_unreadable(args: &[&str]) {
-    let error = inner_main(args, &no_stdin, false).unwrap_err();
-    assert!(
-        error.is::<io::Error>() || error.is::<ignore::Error>(),
-        "{error:?}"
-    );
+/// Runs with arguments that should fail to read the given path.
+fn assert_unreadable(args: &[&str], path: &str) {
+    let error = inner_main(args, &no_stdin, false).unwrap_err().to_string();
+    let (error, path) = (error.replace('\\', "/"), path.replace('\\', "/"));
+    assert!(error.starts_with(&format!("{path}: ")), "{error}");
 }
 
 /// Counts the tokens of a file with the given name.
@@ -270,8 +268,8 @@ fn missing_files_are_errors() {
     let dir = TempDir::new(&[("a.py", "x = 1\n")]);
     let (missing, a) = (dir.path("--missing"), dir.path("a.py"));
     for args in [&[&*missing][..], &[&missing, &a], &[&a, &missing]] {
-        assert_unreadable(args);
-        assert_unreadable(&[&["--summary"], args].concat());
+        assert_unreadable(args, &missing);
+        assert_unreadable(&[&["--summary"], args].concat(), &missing);
     }
 }
 
@@ -280,21 +278,22 @@ fn unreadable_files_are_errors() {
     let dir = TempDir::new(&[("a/a.py", "x = 1\n"), ("b/b.py", "y = 1\n")]);
     let (a, b, file) = (dir.path("a"), dir.path("b"), dir.path("a/a.py"));
     let _unreadable = Unreadable::new(&file);
-    assert_unreadable(&[&file]);
-    assert_unreadable(&[&a]);
+    assert_unreadable(&[&file], &file);
+    assert_unreadable(&[&a], &file);
     // Both files are the same size, so they are read to see if one was moved.
-    assert_unreadable(&[&a, &b]);
-    assert_unreadable(&[&b, &a]);
+    assert_unreadable(&[&a, &b], &file);
+    assert_unreadable(&[&b, &a], &file);
 }
 
 #[test]
 fn unreadable_directories_are_errors() {
     let dir = TempDir::new(&[("a/sub/a.py", "x = 1\n"), ("b/b.py", "y = 1\n")]);
     let (a, b) = (dir.path("a"), dir.path("b"));
-    let _unreadable = Unreadable::new(&dir.path("a/sub"));
-    assert_unreadable(&[&a]);
-    assert_unreadable(&[&a, &b]);
-    assert_unreadable(&[&b, &a]);
+    let sub = dir.path("a/sub");
+    let _unreadable = Unreadable::new(&sub);
+    assert_unreadable(&[&a], &sub);
+    assert_unreadable(&[&a, &b], &sub);
+    assert_unreadable(&[&b, &a], &sub);
 }
 
 #[test]
@@ -377,8 +376,8 @@ fn copies_are_not_moved() {
 #[test]
 fn links_to_directories_are_not_followed() {
     let dir = TempDir::new(&[("a/a.py", "x\n"), ("b/a.py", "x\n"), ("target/b.py", "y\n")]);
-    let (a, b) = (dir.path("a"), dir.path("b"));
-    link_directory(&dir.path("target"), &dir.path("a/link"));
+    let (a, b, link) = (dir.path("a"), dir.path("b"), dir.path("a/link"));
+    link_directory(&dir.path("target"), &link);
     assert_eq!(
         run(&[&a]),
         " a.py | 1\n link | <unsupported>\n 2 files, 1 tokens total\n"
@@ -389,9 +388,9 @@ fn links_to_directories_are_not_followed() {
     );
     // A link to something that doesn't exist is an error.
     fs::remove_dir_all(dir.path("target")).unwrap();
-    assert_unreadable(&[&a]);
-    assert_unreadable(&[&a, &b]);
-    assert_unreadable(&[&b, &a]);
+    assert_unreadable(&[&a], &link);
+    assert_unreadable(&[&a, &b], &link);
+    assert_unreadable(&[&b, &a], &link);
 }
 
 // Languages
