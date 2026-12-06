@@ -4,7 +4,7 @@ mod tests;
 use std::{
     collections::BTreeMap,
     error::Error,
-    io::{self, IsTerminal},
+    io::{self, IsTerminal, Write},
     path::Path,
 };
 
@@ -217,7 +217,11 @@ fn main() {
         &|| Ok(io::read_to_string(io::stdin())?),
         io::stdout().is_terminal() && !anstyle_query::no_color(),
     ) {
-        Ok(output) => print!("{output}"),
+        Ok(output) => match io::stdout().write_all(output.as_bytes()) {
+            // The reader, such as `head`, can exit without reading everything.
+            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {}
+            result => result.unwrap(),
+        },
         Err(error) => match error.downcast::<clap::Error>() {
             // Invalid arguments, `--help` or `--version`.
             Ok(error) => error.exit(),
