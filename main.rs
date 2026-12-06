@@ -95,8 +95,9 @@ fn slices(source: &str, language: tree_sitter::Language) -> Vec<&str> {
     // This is after any byte order mark.
     let mut position = tree.root_node().start_byte();
     // Where the next piece of text ends, whether to keep its whitespace, and the node that
-    // starts there, if it is not the end of a node.
-    let mut stack = vec![(position, true, Some(tree.root_node()))];
+    // starts there with the kind of its parent, if it is not the end of a node. `Node::parent`
+    // is slow because it searches from the root.
+    let mut stack = vec![(position, true, Some((tree.root_node(), "")))];
 
     while let Some((end, literal, node)) = stack.pop() {
         let text = &source[position..end];
@@ -106,7 +107,9 @@ fn slices(source: &str, language: tree_sitter::Language) -> Vec<&str> {
         }
         position = end;
 
-        let Some(node) = node else { continue };
+        let Some((node, parent)) = node else {
+            continue;
+        };
         let (kind, end) = (node.kind(), node.end_byte());
         let text = source[position..end].trim();
 
@@ -116,7 +119,7 @@ fn slices(source: &str, language: tree_sitter::Language) -> Vec<&str> {
         // `verbatim` environment.
         if kind.ends_with("omment")
             && kind != "keyword_comment"
-            && node.parent().is_none_or(|parent| parent.kind() != "verbatim_environment")
+            && parent != "verbatim_environment"
             || matches!(
                 kind,
                 "pod" // Perl: documentation, from `=pod` to `=cut`
@@ -186,7 +189,7 @@ fn slices(source: &str, language: tree_sitter::Language) -> Vec<&str> {
         let children = stack.len();
         stack.extend(
             node.children(&mut node.walk())
-                .map(|child| (child.start_byte(), literal, Some(child))),
+                .map(|child| (child.start_byte(), literal, Some((child, kind)))),
         );
         stack[children..].reverse();
     }

@@ -714,6 +714,13 @@ fn wrapping_code_counts_only_the_wrapper() {
 }
 
 #[test]
+fn many_comments_are_fast() {
+    let start = Instant::now();
+    assert_eq!(count("a.py", &"# a\n".repeat(50_000)), "0");
+    assert!(start.elapsed() < Duration::from_secs(5));
+}
+
+#[test]
 fn deep_nesting_is_fast() {
     let depth = 20_000;
     let nested = |value| format!("{}{value}{}", "[".repeat(depth), "]".repeat(depth));
