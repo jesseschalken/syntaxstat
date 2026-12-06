@@ -34,7 +34,7 @@ src/main.rs            | 12
 
 Directories are walked with the [ignore](https://crates.io/crates/ignore) crate's defaults, except that hidden files are included. In a Git working tree, files ignored by Git (through `.gitignore`, `.git/info/exclude` or your global ignore file) are left out. Files listed in `.ignore` and `.rgignore` files are also left out, and so is any `.git` directory.
 
-Pass two files to get the number of nodes added and removed. Each file is split into the pieces of text owned by its nodes, and the two lists are compared with a sequence diff. Nesting is ignored, so wrapping code in an `if` only counts the `if` itself, and so is whitespace between nodes.
+Pass two files to get the number of nodes added and removed. Each file is split into the pieces of text owned by its nodes, and the two lists are compared with a sequence diff. Nesting is ignored, so wrapping code in an `if` only counts the `if` itself, and so is whitespace between nodes, except inside strings and other literal text.
 
 ```
 $ astsizediff foo.py bar.py

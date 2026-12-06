@@ -219,41 +219,77 @@ fn is_comment(node: Node, source: &str) -> bool {
             })
 }
 
+/// Whether the text a node owns around its children is literal text, such as the contents of a
+/// string around its escapes, so that all of its whitespace is significant. In other nodes it
+/// is code, where whitespace is only layout.
+fn is_literal(node: Node) -> bool {
+    matches!(
+        node.kind(),
+        "AttValue"
+            | "PseudoAttValue"
+            | "code_fence_content"
+            | "double_quote_scalar"
+            | "double_quoted_string"
+            | "expandable_string_literal"
+            | "format_string"
+            | "heredoc_body"
+            | "heredoc_content"
+            | "indented_code_block"
+            | "inline"
+            | "interpolated_string"
+            | "link_title"
+            | "quoted_element"
+            | "quoted_template"
+            | "regexp_content"
+            | "replacement"
+            | "shell_text"
+            | "single_quote_scalar"
+            | "string"
+            | "string_content"
+            | "text"
+    )
+}
+
 /// Splits a tree into the pieces of source text owned by each node, in source order, leaving
 /// out comments. A leaf owns all of its text. Any other node owns the text between its
-/// children, which is trimmed and dropped if it is only whitespace.
+/// children. That is trimmed, and dropped if it is only whitespace, unless it is literal text.
 fn slices<'a>(root: Node, source: &'a str) -> Vec<&'a str> {
-    fn push_gap<'a>(slices: &mut Vec<&'a str>, source: &'a str, start: usize, end: usize) {
-        let text = source.get(start..end).unwrap_or_default().trim();
+    let mut slices = Vec::new();
+    let mut push = |start: usize, end: usize, literal: bool| {
+        let text = source.get(start..end).unwrap_or_default();
+        let text = if literal { text } else { text.trim() };
         if !text.is_empty() {
             slices.push(text);
         }
-    }
-
-    let mut slices = Vec::new();
+    };
+    // Whether each ancestor of the current node owns literal text.
+    let mut ancestors = Vec::new();
     let mut cursor = root.walk();
     // Everything before this offset has been handled.
     let mut position = root.start_byte();
     loop {
         let node = cursor.node();
-        push_gap(&mut slices, source, position, node.start_byte());
+        push(
+            position,
+            node.start_byte(),
+            ancestors.last().is_some_and(|&literal| literal),
+        );
         position = position.max(node.start_byte());
         if !is_comment(node, source) {
             if cursor.goto_first_child() {
+                ancestors.push(is_literal(node));
                 continue;
             }
-            let text = source.get(node.byte_range()).unwrap_or_default();
-            if !text.is_empty() {
-                slices.push(text);
-            }
+            push(node.start_byte(), node.end_byte(), true);
         }
         position = position.max(node.end_byte());
         while !cursor.goto_next_sibling() {
-            if !cursor.goto_parent() {
+            let Some(literal) = ancestors.pop() else {
                 return slices;
-            }
+            };
+            cursor.goto_parent();
             let end = cursor.node().end_byte();
-            push_gap(&mut slices, source, position, end);
+            push(position, end, literal);
             position = position.max(end);
         }
     }

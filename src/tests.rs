@@ -553,6 +553,53 @@ fn whitespace_inside_tokens_is_significant() {
 }
 
 #[test]
+fn whitespace_around_escapes_in_strings_is_significant() {
+    assert_eq!(
+        diff("a.xml", "<a b='x&amp;y'/>", "<a b='x &amp;y'/>"),
+        "+1 -1"
+    );
+    assert_eq!(
+        diff("a.xml", "<a b='x&amp;y'/>", "<a b='x&amp; y'/>"),
+        "+1 -1"
+    );
+    assert_eq!(
+        diff("a.xml", "<a b='&lt;&gt;'/>", "<a b='&lt; &gt;'/>"),
+        "+1"
+    );
+    assert_eq!(diff("a.xml", "<a b='&lt;'/>", "<a b=' &lt; '/>"), "+2");
+    for (name, before, after) in [
+        ("a.cmake", "set(A \"${b}${c}\")\n", "set(A \"${b} ${c}\")\n"),
+        ("a.fs", "let x = $\"{b}{c}\"\n", "let x = $\"{b} {c}\"\n"),
+        ("a.hcl", "a = \"${b}${c}\"\n", "a = \"${b} ${c}\"\n"),
+        ("a.lua", "x = \"\\n\\n\"\n", "x = \"\\n \\n\"\n"),
+        ("a.md", "*a*`b`\n", "*a* `b`\n"),
+        ("a.ml", "let x = \"\\n\\n\"\n", "let x = \"\\n \\n\"\n"),
+        ("a.py", "x = \"\\n\\n\"\n", "x = \"\\n \\n\"\n"),
+        ("a.r", "x <- \"\\n\\n\"\n", "x <- \"\\n \\n\"\n"),
+        ("a.toml", "a = \"\\n\\n\"\n", "a = \"\\n \\n\"\n"),
+        ("a.yaml", "a: \"\\n\\n\"\n", "a: \"\\n \\n\"\n"),
+    ] {
+        assert_eq!(diff(name, before, after), "+1", "{name}");
+    }
+}
+
+#[test]
+fn whitespace_around_code_without_its_own_node_is_ignored() {
+    // Adjacent strings are joined, so the space between them is not part of either.
+    assert_eq!(
+        diff("a.py", "x = \"a\" \"b\"\n", "x = \"a\"   \"b\"\n"),
+        "0"
+    );
+    assert_eq!(
+        diff("a.dart", "var x = 'a' 'b';\n", "var x = 'a'   'b';\n"),
+        "0"
+    );
+    // These grammars have no nodes for the ; and \.
+    assert_eq!(diff("a.matlab", "x = [1;2];\n", "x = [1;\n  2];\n"), "0");
+    assert_eq!(diff("a.sh", "a \\\n  b\n", "a \\\n      b\n"), "0");
+}
+
+#[test]
 fn inserting_a_statement_counts_only_that_statement() {
     let (before, after) = ("a = 1\nc = 3\n", "a = 1\nb = 2\nc = 3\n");
     assert_eq!(diff("a.py", before, after), "+3");
