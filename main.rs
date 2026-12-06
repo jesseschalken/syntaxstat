@@ -93,8 +93,10 @@ fn slices(source: &str, language: tree_sitter::Language) -> Vec<&str> {
             || kind == "html_block"
                 && text.starts_with("<!--")
                 && !text.trim_end_matches("-->").contains("-->")
-            // Assembly, Fish and others: a line break that ends a statement.
-            || text.is_empty() && !node.is_named()
+            // Assembly, Fish and others: a line break that ends a statement. Only .gitignore has
+            // names for these.
+            || text.is_empty()
+                && (!node.is_named() || matches!(kind, "line_ending" | "trailing_space"))
         {
             position = end;
             continue;
@@ -350,6 +352,7 @@ fn inner_main(
                                 "Assembly" | "Unix Assembly" | "Motorola 68K Assembly" => tree_sitter_asm::LANGUAGE,
                                 "Common Lisp" => tree_sitter_commonlisp::LANGUAGE_COMMONLISP,
                                 "Device Tree" => tree_sitter_devicetree::LANGUAGE,
+                                "Ignore List" => konomanoasa_tree_sitter_gitignore::LANGUAGE,
                                 "Emacs Lisp" => tree_sitter_elisp::LANGUAGE,
                                 "fish" => unsafe { LanguageFn::from_raw(tree_sitter_fish) },
                             }

@@ -179,7 +179,7 @@ fn ignored_files_and_the_git_directory_are_left_out() {
     ]);
     assert_eq!(
         run(&[&dir.path("")]),
-        ".gitignore | <unsupported>\n.hidden.py | 3\n2 files, 3 tokens total\n"
+        ".gitignore | 1\n.hidden.py | 3\n2 files, 4 tokens total\n"
     );
 }
 
@@ -530,6 +530,8 @@ fn every_language_is_counted() {
         ("a.rkt", "(a b)\n", 4),
         ("a.scm", "(a b)\n", 4),
         ("a.vhdl", "entity A is\nend;\n", 5),
+        (".gitignore", "# a\n/b\n!*.c\n", 5),
+        (".dockerignore", "a/b\n", 3),
     ];
     let failures: Vec<String> = files
         .iter()
@@ -648,6 +650,7 @@ fn whitespace_around_code_without_its_own_node_is_ignored() {
         ("a.dockerfile", "FROM a\nRUN b\n", "FROM a\n\n\nRUN b\n"),
         ("a.fish", "a\nb\n", "a\n\n\nb\n"),
         ("a.matlab", "a\nb\n", "a\n\n\nb\n"),
+        (".gitignore", "a\nb\n", "a  \n\n\nb\n"),
     ] {
         assert_eq!(diff(name, before, after), "0", "{name}");
     }
