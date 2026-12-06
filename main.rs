@@ -3,17 +3,15 @@ mod tests;
 
 use std::{
     collections::BTreeMap,
-    error::Error,
     io::{self, IsTerminal, Write},
     path::Path,
 };
 
+use anyhow::{Result, anyhow};
 use clap::Parser;
 use rayon::prelude::*;
 use tree_sitter_fish as _;
 use tree_sitter_language::LanguageFn;
-
-type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
 // The crate for Fish has no `LANGUAGE` constant like the others do.
 unsafe extern "C" {
@@ -207,7 +205,7 @@ fn display(path: &Path) -> String {
     }
 }
 
-fn main() {
+fn main() -> Result<()> {
     anstyle_query::windows::enable_ansi_colors();
     match inner_main(
         &std::env::args()
@@ -220,17 +218,13 @@ fn main() {
         Ok(output) => match io::stdout().write_all(output.as_bytes()) {
             // The reader, such as `head`, can exit without reading everything.
             Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {}
-            result => result.unwrap(),
+            result => result?,
         },
-        Err(error) => match error.downcast::<clap::Error>() {
-            // Invalid arguments, `--help` or `--version`.
-            Ok(error) => error.exit(),
-            Err(error) => {
-                eprintln!("error: {error}");
-                std::process::exit(1)
-            }
-        },
+        // Invalid arguments, `--help` or `--version`.
+        Err(error) => error.downcast::<clap::Error>()?.exit(),
     }
+
+    Ok(())
 }
 
 /// Runs the program with the given arguments, not including the program name, and returns
@@ -305,7 +299,7 @@ fn inner_main(
                 };
 
                 // Errors from `ignore` include the path, but those from `std` don't.
-                let with_path = |error| format!("{}: {error}", display(location));
+                let with_path = |error| anyhow!("{}: {error}", display(location));
 
                 let contents = if location.metadata().map_err(with_path)?.is_file() {
                     std::fs::read(location).map_err(with_path)?
