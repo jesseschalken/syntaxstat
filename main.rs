@@ -278,47 +278,58 @@ fn inner_main(
             continue;
         }
 
-        let entries = ignore::WalkBuilder::new(path)
+        let read = |entry: std::result::Result<ignore::DirEntry, _>| {
+            let entry = entry?;
+            let metadata = entry.metadata()?;
+            if metadata.is_dir() {
+                return Ok(None);
+            }
+
+            let location = entry.path();
+
+            let name = if entry.depth() > 0 {
+                location.strip_prefix(path)?.to_path_buf()
+            } else if any_dir {
+                name.into()
+            } else {
+                // Two files are compared with each other even if their names differ.
+                sides[1].0.into()
+            };
+
+            // Errors from `ignore` include the path, but those from `std` don't.
+            let with_path = |error| anyhow!("{}: {error}", display(location));
+
+            let contents =
+                if metadata.is_file() || location.metadata().map_err(with_path)?.is_file() {
+                    std::fs::read(location).map_err(with_path)?
+                } else {
+                    // Unsupported, because of the NUL, and different from any other.
+                    format!("\0{location:?}").into()
+                };
+
+            Ok(Some((name, contents)))
+        };
+
+        let (sender, receiver) = std::sync::mpsc::channel::<Result<_>>();
+        ignore::WalkBuilder::new(path)
             .hidden(false)
             // Git's own directory is not part of the working tree.
             .filter_entry(|entry| entry.file_name() != ".git")
-            .build()
-            .par_bridge()
-            .map(|entry| {
-                let entry = entry?;
-                let metadata = entry.metadata()?;
-                if metadata.is_dir() {
-                    return Ok(None);
-                }
+            // The default is at most 12.
+            .threads(rayon::current_num_threads())
+            .build_parallel()
+            .run(|| {
+                Box::new(|entry| {
+                    sender.send(read(entry)).unwrap();
+                    ignore::WalkState::Continue
+                })
+            });
+        drop(sender);
 
-                let location = entry.path();
-
-                let name = if entry.depth() > 0 {
-                    location.strip_prefix(path)?.to_path_buf()
-                } else if any_dir {
-                    name.into()
-                } else {
-                    // Two files are compared with each other even if their names differ.
-                    sides[1].0.into()
-                };
-
-                // Errors from `ignore` include the path, but those from `std` don't.
-                let with_path = |error| anyhow!("{}: {error}", display(location));
-
-                let contents =
-                    if metadata.is_file() || location.metadata().map_err(with_path)?.is_file() {
-                        std::fs::read(location).map_err(with_path)?
-                    } else {
-                        // Unsupported, because of the NUL, and different from any other.
-                        format!("\0{location:?}").into()
-                    };
-
-                Ok(Some((name, contents)))
-            })
-            .collect::<Result<Vec<_>>>()?;
-
-        for (name, contents) in entries.into_iter().flatten() {
-            files.entry(name).or_insert([None, None])[i] = Some(contents);
+        for file in receiver {
+            if let Some((name, contents)) = file? {
+                files.entry(name).or_insert([None, None])[i] = Some(contents);
+            }
         }
     }
 
