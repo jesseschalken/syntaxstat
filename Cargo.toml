@@ -2,7 +2,7 @@
 name = "syntaxstat"
 version = "0.1.0"
 edition = "2024"
-description = "A Git diff driver that reports the number of syntax tokens added and removed"
+description = "An alternative to diff --stat and sloccount that counts syntax tokens excluding comments, instead of lines"
 license = "MIT"
 repository = "https://github.com/jesseschalken/syntaxstat"
 
@@ -12,6 +12,7 @@ path = "main.rs"
 
 [dependencies]
 anstyle-query = "1.1.5"
+clap = { version = "4.6.10", features = ["derive"] }
 codebook-tree-sitter-latex = "0.6.1"
 ignore = "0.4.35"
 konomanoasa-tree-sitter-gitignore = "0.8.0"

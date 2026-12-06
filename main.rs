@@ -4,11 +4,11 @@ mod tests;
 use std::{
     collections::BTreeMap,
     error::Error,
-    fmt,
     io::{self, IsTerminal},
     path::Path,
 };
 
+use clap::Parser;
 use rayon::prelude::*;
 use tree_sitter_fish as _;
 use tree_sitter_language::LanguageFn;
@@ -20,18 +20,25 @@ unsafe extern "C" {
     fn tree_sitter_fish() -> *const ();
 }
 
-/// The arguments were invalid, so the usage should be shown.
-#[derive(Debug)]
-struct UsageError;
-
-impl fmt::Display for UsageError {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str("usage: syntaxstat [--summary | --oneline] [--net] [--] [PATH [PATH]]
-       syntaxstat [OPTIONS] [--] PATH OLD_FILE OLD_HEX OLD_MODE NEW_FILE NEW_HEX NEW_MODE [NEW_PATH RENAME_INFO]")
-    }
+/// Counts syntax tokens excluding comments, or the tokens added and removed between two files or
+/// directories.
+#[derive(Parser)]
+#[command(version, no_binary_name = true, args_override_self = true)]
+struct Args {
+    /// List each file along with the total, even for single files
+    #[arg(long, conflicts_with = "oneline")]
+    summary: bool,
+    /// Show only the total, even for directories
+    #[arg(long)]
+    oneline: bool,
+    /// Show the net change instead of separate additions and removals
+    #[arg(long)]
+    net: bool,
+    /// File or directory to count [default: stdin]
+    path: Option<String>,
+    /// File or directory to compare with PATH, as the new version
+    new_path: Option<String>,
 }
-
-impl Error for UsageError {}
 
 /// Languages to prefer when Linguist finds several for a file, most preferred first. A language
 /// is only listed if Linguist would otherwise put a less likely one first. Some are unsupported,
@@ -210,10 +217,8 @@ fn main() -> Result<()> {
         &|| Ok(io::read_to_string(io::stdin())?),
         io::stdout().is_terminal(),
     ) {
-        Err(error) if error.is::<UsageError>() => {
-            eprintln!("{error}");
-            std::process::exit(2)
-        }
+        // Invalid arguments, `--help` or `--version`.
+        Err(error) if error.is::<clap::Error>() => error.downcast::<clap::Error>()?.exit(),
         output => print!("{}", output?),
     }
 
@@ -221,26 +226,19 @@ fn main() -> Result<()> {
 }
 
 /// Runs the program with the given arguments, not including the program name, and returns
-/// what it should print. `read_stdin` is only called if no paths are given.
+/// what it should print. `read_stdin` is only called if no path is given.
 fn inner_main(
     args: &[&str],
     read_stdin: &dyn Fn() -> Result<String>,
     color: bool,
 ) -> Result<String> {
-    let (mut options, mut paths) = (vec![], vec![]);
-    for &arg in args {
-        if arg.starts_with("--") && !options.contains(&"--") {
-            options.push(arg);
-        } else {
-            paths.push(arg);
-        }
-    }
-
-    let known = ["--", "--summary", "--oneline", "--net"];
-    let [_, summary, oneline, net] = known.map(|option| options.contains(&option));
-    if summary && oneline || options.iter().any(|option| !known.contains(option)) {
-        Err(UsageError)?;
-    }
+    let Args {
+        summary,
+        oneline,
+        net,
+        path,
+        new_path,
+    } = Args::try_parse_from(args)?;
 
     // The contents of each file before and after.
     let mut files: BTreeMap<std::path::PathBuf, [Option<Vec<u8>>; 2]> = BTreeMap::new();
@@ -255,16 +253,13 @@ fn inner_main(
 
     let null = ("", "/dev/null");
 
-    let sides = match paths[..] {
-        [] => {
+    let sides = match (&path, &new_path) {
+        (None, _) => {
             files.insert("-".into(), [None, Some(read_stdin()?.into())]);
             [null, ("-", null.1)]
         }
-        [path] => [null, side(path)],
-        [old, new] => [side(old), side(new)],
-        [path, old, _, _, new, _, _] => [(path, old), (path, new)],
-        [path, old, _, _, new, _, _, new_path, _] => [(path, old), (new_path, new)],
-        _ => Err(UsageError)?,
+        (Some(path), None) => [null, side(path)],
+        (Some(old), Some(new)) => [side(old), side(new)],
     };
 
     let any_dir = sides.iter().any(|side| Path::new(side.1).is_dir());
@@ -487,7 +482,7 @@ fn inner_main(
 
         // With `net`, what was both added and removed cancels out.
         let common = net as usize * added.min(removed);
-        if paths.len() < 2 || added + removed == 2 * common {
+        if new_path.is_none() || added + removed == 2 * common {
             return (added - common).to_string();
         }
 
@@ -533,7 +528,7 @@ fn inner_main(
         + &format!(
             " {} {}file{}, {total} tokens total\n",
             rows.len(),
-            if paths.len() < 2 { "" } else { "changed " },
+            if new_path.is_none() { "" } else { "changed " },
             if rows.len() == 1 { "" } else { "s" },
         ))
 }

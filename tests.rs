@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{Result, UsageError, inner_main};
+use crate::{Result, display, inner_main};
 
 /// A temporary directory, deleted when dropped.
 struct TempDir(PathBuf);
@@ -212,28 +212,20 @@ fn a_file_is_compared_with_a_directory() {
 }
 
 #[test]
-fn git_diff_driver_arguments_are_accepted() {
-    let dir = TempDir::new(&[("old", "x = 1\n"), ("new", "x = 2\ny\n")]);
-    let (old, new) = (dir.path("old"), dir.path("new"));
-    let diff = |old: &str, new: &str| run(&["a.py", old, "0", "100644", new, "0", "100644"]);
-    assert_eq!(diff(&old, &new), "+2 -1\n");
-    assert_eq!(diff("/dev/null", &new), "+4\n");
-    assert_eq!(diff(&old, "/dev/null"), "-3\n");
+fn the_null_device_is_an_empty_file() {
+    let dir = TempDir::new(&[("a.py", "x = 1\n")]);
+    let a = dir.path("a.py");
+    assert_eq!(run(&["/dev/null", &a]), "+3\n");
+    assert_eq!(run(&[&a, "/dev/null"]), "-3\n");
     if cfg!(windows) {
-        assert_eq!(diff("NUL", &new), "+4\n");
-        assert_eq!(diff("nul:", &new), "+4\n");
+        assert_eq!(run(&["NUL", &a]), "+3\n");
+        assert_eq!(run(&["nul:", &a]), "+3\n");
     }
-    assert_eq!(
-        run(&[
-            "a.py", &old, "0", "100644", &new, "0", "100644", "b.py", "info"
-        ]),
-        "+2 -1\n"
-    );
-    // A missing file is like an empty directory, and control characters in names are escaped.
-    assert_eq!(
-        run(&["--summary", "a\n.py", "/dev/null", "0", "0", &new, "0", "0"]),
-        " \"a\\n.py\" | +4\n 1 changed file, +4 tokens total\n"
-    );
+}
+
+#[test]
+fn control_characters_in_names_are_escaped() {
+    assert_eq!(display("a\n.py".as_ref()), "\"a\\n.py\"");
 }
 
 #[test]
@@ -244,9 +236,33 @@ fn invalid_arguments_are_usage_errors() {
         &["a", "b", "c"],
     ] {
         let error = inner_main(args, &no_stdin, false).unwrap_err();
-        assert!(error.is::<UsageError>());
-        assert!(error.to_string().starts_with("usage: syntaxstat"));
+        assert!(error.is::<clap::Error>());
+        assert!(error.to_string().contains("Usage: syntaxstat"));
     }
+}
+
+#[test]
+fn help_is_shown() {
+    let error = inner_main(&["--help"], &no_stdin, false).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "\
+Counts syntax tokens excluding comments, or the tokens added and removed between two files or directories
+
+Usage: syntaxstat [OPTIONS] [PATH] [NEW_PATH]
+
+Arguments:
+  [PATH]      File or directory to count [default: stdin]
+  [NEW_PATH]  File or directory to compare with PATH, as the new version
+
+Options:
+      --summary  List each file along with the total, even for single files
+      --oneline  Show only the total, even for directories
+      --net      Show the net change instead of separate additions and removals
+  -h, --help     Print help
+  -V, --version  Print version
+"
+    );
 }
 
 #[test]
@@ -286,17 +302,6 @@ fn unreadable_stdin_is_an_error() {
     let broken = || Err(io::Error::from(io::ErrorKind::BrokenPipe).into());
     let error = inner_main(&[], &broken, false).unwrap_err();
     assert!(error.is::<io::Error>());
-}
-
-#[test]
-fn paths_without_a_file_name_are_errors() {
-    let dir = TempDir::new(&[("a.py", "x = 1\n")]);
-    let a = dir.path("a.py");
-    for before in [&a, "/dev/null"] {
-        let args = ["..", before, "0", "0", &a, "0", "0"];
-        let error = inner_main(&args, &no_stdin, false).unwrap_err();
-        assert!(error.is::<linguist::LinguistError>(), "{error:?}");
-    }
 }
 
 // Directories
@@ -407,14 +412,14 @@ fn unknown_and_binary_files_are_unsupported() {
 fn the_language_of_either_side_is_used_if_the_other_is_unknown() {
     let dir = TempDir::new(&[("a.py", "x = 1\n"), ("b.unknown", "x = 2\n")]);
     let (a, b) = (dir.path("a.py"), dir.path("b.unknown"));
-    assert_eq!(run(&["a.py", &a, "0", "0", &b, "0", "0"]), "+1 -1\n");
+    assert_eq!(run(&[&a, &b]), "+1 -1\n");
     let dir = TempDir::new(&[
         ("old", "#!/usr/bin/env python\nx = 1\n"),
         ("new", "x = 2\n"),
     ]);
     let (old, new) = (dir.path("old"), dir.path("new"));
-    assert_eq!(run(&["a", &old, "0", "0", &new, "0", "0"]), "+1 -1\n");
-    assert_eq!(run(&["a", &new, "0", "0", &old, "0", "0"]), "+1 -1\n");
+    assert_eq!(run(&[&old, &new]), "+1 -1\n");
+    assert_eq!(run(&[&new, &old]), "+1 -1\n");
 }
 
 #[test]
