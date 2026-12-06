@@ -207,7 +207,7 @@ fn display(path: &Path) -> String {
     }
 }
 
-fn main() -> Result<()> {
+fn main() {
     anstyle_query::windows::enable_ansi_colors();
     match inner_main(
         &std::env::args()
@@ -217,12 +217,16 @@ fn main() -> Result<()> {
         &|| Ok(io::read_to_string(io::stdin())?),
         io::stdout().is_terminal(),
     ) {
-        // Invalid arguments, `--help` or `--version`.
-        Err(error) if error.is::<clap::Error>() => error.downcast::<clap::Error>()?.exit(),
-        output => print!("{}", output?),
+        Ok(output) => print!("{output}"),
+        Err(error) => match error.downcast::<clap::Error>() {
+            // Invalid arguments, `--help` or `--version`.
+            Ok(error) => error.exit(),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1)
+            }
+        },
     }
-
-    Ok(())
 }
 
 /// Runs the program with the given arguments, not including the program name, and returns
