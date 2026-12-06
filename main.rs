@@ -65,9 +65,19 @@ fn slices(source: &str, language: tree_sitter::Language) -> Vec<&str> {
         let (kind, end) = (node.kind(), node.end_byte());
         let text = source[position..end].trim();
 
-        // SQL's COMMENT keyword is code, even though its node has this suffix.
+        // Most grammars call comments `comment`, `line_comment`, `block_comment` or similar, and
+        // XML calls them `Comment`. The exception is SQL's `keyword_comment`, which is the
+        // keyword in `COMMENT ON TABLE`.
         if kind.ends_with("omment") && kind != "keyword_comment"
-            || ["pod", "marginalia", "haddock", "xml_doc", "dis_expr"].contains(&kind)
+            || matches!(
+                kind,
+                "pod" // Perl: documentation, from `=pod` to `=cut`
+                    | "marginalia" // SQL: `/* ... */`
+                    | "haddock" // Haskell: documentation, `-- | ...`
+                    | "xml_doc" // F#: documentation, `/// ...`
+                    | "dis_expr" // Clojure: an expression discarded with `#_`
+            )
+            // Markdown: any block of HTML, so only skip it if it is a single comment.
             || kind == "html_block"
                 && text.starts_with("<!--")
                 && !text.trim_end_matches("-->").contains("-->")
@@ -78,32 +88,33 @@ fn slices(source: &str, language: tree_sitter::Language) -> Vec<&str> {
 
         // Whether the node's own text is literal, such as the contents of a string around its
         // escapes, so that all of its whitespace is significant. In other nodes it is code,
-        // where whitespace is only layout.
+        // where whitespace is only layout. The kinds listed are those that can have children as
+        // well as literal text of their own, and the languages are those where they do.
         let literal = node.child_count() == 0
             || matches!(
                 kind,
-                "AttValue"
-                    | "PseudoAttValue"
-                    | "code_fence_content"
-                    | "double_quote_scalar"
-                    | "double_quoted_string"
-                    | "expandable_string_literal"
-                    | "format_string"
-                    | "heredoc_body"
-                    | "heredoc_content"
-                    | "indented_code_block"
-                    | "inline"
-                    | "interpolated_string"
-                    | "link_title"
-                    | "quoted_element"
-                    | "quoted_template"
-                    | "regexp_content"
-                    | "replacement"
-                    | "shell_text"
-                    | "single_quote_scalar"
-                    | "string"
-                    | "string_content"
-                    | "text"
+                "AttValue" // XML: attribute value, around `&amp;`
+                    | "PseudoAttValue" // XML: the same in `<?xml-stylesheet ...?>`
+                    | "code_fence_content" // Markdown: fenced code, around the `>` of a quote
+                    | "double_quote_scalar" // YAML: `"..."`, around escapes
+                    | "double_quoted_string" // Dockerfile: `"..."`, around `$x` and escapes
+                    | "expandable_string_literal" // PowerShell: `"..."`, around `$x` and `$(...)`
+                    | "format_string" // F#: `$"..."`, around `{...}`
+                    | "heredoc_body" // Shell and PHP: heredoc, around `$x`
+                    | "heredoc_content" // Perl: heredoc, around `$x`
+                    | "indented_code_block" // Markdown: code indented by four spaces
+                    | "inline" // Markdown: text of a paragraph, heading, etc., around punctuation
+                    | "interpolated_string" // Scala: `s"..."`, around `$x` and `${...}`
+                    | "link_title" // Markdown: `"..."` in `[name]: url "..."`, around punctuation
+                    | "quoted_element" // CMake: `"..."`, around `${...}` and escapes
+                    | "quoted_template" // HCL: `"..."`, for the spaces around `${...}`
+                    | "regexp_content" // Perl: `m/.../` and `qr/.../`, around `$x` and escapes
+                    | "replacement" // Perl: second part of `s/.../.../`, around `$x` and escapes
+                    | "shell_text" // Makefile: a recipe line, around `$(...)`
+                    | "single_quote_scalar" // YAML: `'...'`, around `''`
+                    | "string" // F#, Makefile, Protocol Buffer, Scala, Solidity and TOML: `"..."`
+                    | "string_content" // Lua, OCaml, Perl, Python, R and Starlark: inside `"..."`
+                    | "text" // Makefile: value of a variable or argument, around `$(...)`
             );
 
         stack.push((end, literal, None));
