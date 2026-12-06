@@ -45,12 +45,14 @@ fn slices(source: &str, language: tree_sitter::Language) -> Vec<&str> {
     let mut parser = tree_sitter::Parser::new();
     parser.set_language(&language).unwrap();
     let tree = parser.parse(source, None).unwrap();
+
     let mut slices = vec![];
     // This is after any byte order mark.
     let mut position = tree.root_node().start_byte();
     // Where the next piece of text ends, whether to keep its whitespace, and the node that
     // starts there, if it is not the end of a node.
     let mut stack = vec![(position, true, Some(tree.root_node()))];
+
     while let Some((end, literal, node)) = stack.pop() {
         let text = &source[position..end];
         let text = if literal { text } else { text.trim() };
@@ -58,9 +60,11 @@ fn slices(source: &str, language: tree_sitter::Language) -> Vec<&str> {
             slices.push(text);
         }
         position = end;
+
         let Some(node) = node else { continue };
         let (kind, end) = (node.kind(), node.end_byte());
         let text = source[position..end].trim();
+
         // SQL's COMMENT keyword is code, even though its node has this suffix.
         if kind.ends_with("omment") && kind != "keyword_comment"
             || ["pod", "marginalia", "haddock", "xml_doc", "dis_expr"].contains(&kind)
@@ -71,6 +75,7 @@ fn slices(source: &str, language: tree_sitter::Language) -> Vec<&str> {
             position = end;
             continue;
         }
+
         // Whether the node's own text is literal, such as the contents of a string around its
         // escapes, so that all of its whitespace is significant. In other nodes it is code,
         // where whitespace is only layout.
@@ -100,6 +105,7 @@ fn slices(source: &str, language: tree_sitter::Language) -> Vec<&str> {
                     | "string_content"
                     | "text"
             );
+
         stack.push((end, literal, None));
         let children = stack.len();
         stack.extend(
@@ -115,6 +121,7 @@ fn display(path: &Path) -> String {
     let name = path
         .to_string_lossy()
         .replace(std::path::MAIN_SEPARATOR, "/");
+
     if name.contains(char::is_control) {
         format!("{name:?}")
     } else {
@@ -138,6 +145,7 @@ fn main() -> Result<()> {
         }
         output => print!("{}", output?),
     }
+
     Ok(())
 }
 
@@ -156,6 +164,7 @@ fn inner_main(
             paths.push(arg);
         }
     }
+
     let known = ["--", "--summary", "--oneline", "--net"];
     let [_, summary, oneline, net] = known.map(|option| options.contains(&option));
     if summary && oneline || options.iter().any(|option| !known.contains(option)) {
@@ -164,6 +173,7 @@ fn inner_main(
 
     // The contents of each file before and after.
     let mut files: BTreeMap<std::path::PathBuf, [Option<Vec<u8>>; 2]> = BTreeMap::new();
+
     // The name and location of each side.
     let side = |path| {
         (
@@ -171,7 +181,9 @@ fn inner_main(
             path,
         )
     };
+
     let null = ("", "/dev/null");
+
     let sides = match paths[..] {
         [] => {
             files.insert("-".into(), [None, Some(read_stdin()?.into())]);
@@ -183,7 +195,9 @@ fn inner_main(
         [path, old, _, _, new, _, _, new_path, _] => [(path, old), (new_path, new)],
         _ => Err(UsageError)?,
     };
+
     let any_dir = sides.iter().any(|side| Path::new(side.1).is_dir());
+
     for (i, (name, path)) in sides.into_iter().enumerate() {
         // Git passes this for added and deleted files, and Git for Windows' shell can translate
         // it to the NUL device.
@@ -192,6 +206,7 @@ fn inner_main(
         {
             continue;
         }
+
         let entries = ignore::WalkBuilder::new(path)
             .hidden(false)
             // Git's own directory is not part of the working tree.
@@ -203,7 +218,9 @@ fn inner_main(
                 if entry.metadata()?.is_dir() {
                     return Ok(None);
                 }
+
                 let location = entry.path();
+
                 let name = if entry.depth() > 0 {
                     location.strip_prefix(path)?.to_path_buf()
                 } else if any_dir {
@@ -212,15 +229,18 @@ fn inner_main(
                     // Two files are compared with each other even if their names differ.
                     sides[1].0.into()
                 };
+
                 let contents = if location.metadata()?.is_file() {
                     std::fs::read(location)?
                 } else {
                     // Unsupported, because of the NUL, and different from any other.
                     format!("\0{location:?}").into()
                 };
+
                 Ok(Some((name, contents)))
             })
             .collect::<Result<Vec<_>>>()?;
+
         for (name, contents) in entries.into_iter().flatten() {
             files.entry(name).or_insert([None, None])[i] = Some(contents);
         }
@@ -239,89 +259,98 @@ fn inner_main(
             rows.insert(to, format!("moved from {}", display(from)));
         }
     }
+
     let list = summary || any_dir;
+
     let deltas = files
         .par_iter()
         .filter(|(name, [old, new])| !(rows.contains_key(name) || list && old == new))
         .map(|(name, contents)| {
             // A missing file is the same as an empty one.
             let (mut sources, mut languages) = ([""; 2], [None; 2]);
+
             for i in [0, 1] {
                 if let Some(contents) = &contents[i] {
-                let (Ok(source), false) = (str::from_utf8(contents), contents.contains(&0)) else {
-                    return Ok((name, None));
-                };
-                sources[i] = source;
-                let path = if any_dir {
-                    name.to_string_lossy()
-                } else {
-                    sides[i].0.into()
-                };
-                if let Some(language) = linguist::detect_language(&*path, Some(source))?.first() {
-                    languages[i] = Some(grammar!(
-                        language.name,
-                        {
-                            "OCaml" if path.ends_with(".mli") => tree_sitter_ocaml::LANGUAGE_OCAML_INTERFACE,
-                            "OCaml" => tree_sitter_ocaml::LANGUAGE_OCAML,
-                            "PHP" => tree_sitter_php::LANGUAGE_PHP,
-                            "XML" => tree_sitter_xml::LANGUAGE_XML,
-                            "F#" if path.ends_with(".fsi") => tree_sitter_fsharp::LANGUAGE_SIGNATURE,
-                            "F#" => tree_sitter_fsharp::LANGUAGE_FSHARP,
-                            "TypeScript" if !path.ends_with(".tsx") => tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
-                            "TypeScript" | "TSX" => tree_sitter_typescript::LANGUAGE_TSX,
-                            "Fortran Free Form" => tree_sitter_fortran::LANGUAGE,
-                            "C#" => tree_sitter_c_sharp::LANGUAGE,
-                            "C++" => tree_sitter_cpp::LANGUAGE,
-                            "Objective-C" => tree_sitter_objc::LANGUAGE,
-                            "Protocol Buffer" => tree_sitter_proto::LANGUAGE,
-                        }
-                        Shell tree_sitter_bash
-                        C tree_sitter_c
-                        Clojure tree_sitter_clojure_orchard
-                        CMake tree_sitter_cmake
-                        CSS tree_sitter_css
-                        Dart tree_sitter_dart
-                        Dockerfile tree_sitter_dockerfile_orchard
-                        Go tree_sitter_go
-                        Haskell tree_sitter_haskell
-                        HCL tree_sitter_hcl
-                        HTML tree_sitter_html
-                        Java tree_sitter_java
-                        JavaScript tree_sitter_javascript
-                        JSON tree_sitter_json
-                        Julia tree_sitter_julia
-                        Kotlin tree_sitter_kotlin_ng
-                        Lua tree_sitter_lua
-                        Makefile tree_sitter_make
-                        Markdown tree_sitter_md
-                        MATLAB tree_sitter_matlab
-                        PowerShell tree_sitter_powershell
-                        Python tree_sitter_python
-                        R tree_sitter_r
-                        Ruby tree_sitter_ruby
-                        Rust tree_sitter_rust
-                        Scala tree_sitter_scala
-                        Solidity tree_sitter_solidity
-                        TOML tree_sitter_toml_ng
-                        YAML tree_sitter_yaml
-                        Zig tree_sitter_zig
-                        Starlark tree_sitter_starlark
-                        Swift tree_sitter_swift
-                        Perl tree_sitter_perl
-                        SQL tree_sitter_sequel
-                        Elixir tree_sitter_elixir
-                        Erlang tree_sitter_erlang
-                        Nix tree_sitter_nix
-                        Fortran tree_sitter_fortran
-                    ));
+                    let (Ok(source), false) = (str::from_utf8(contents), contents.contains(&0)) else {
+                        return Ok((name, None));
+                    };
+
+                    sources[i] = source;
+
+                    let path = if any_dir {
+                        name.to_string_lossy()
+                    } else {
+                        sides[i].0.into()
+                    };
+
+                    if let Some(language) = linguist::detect_language(&*path, Some(source))?.first() {
+                        languages[i] = Some(grammar!(
+                            language.name,
+                            {
+                                "OCaml" if path.ends_with(".mli") => tree_sitter_ocaml::LANGUAGE_OCAML_INTERFACE,
+                                "OCaml" => tree_sitter_ocaml::LANGUAGE_OCAML,
+                                "PHP" => tree_sitter_php::LANGUAGE_PHP,
+                                "XML" => tree_sitter_xml::LANGUAGE_XML,
+                                "F#" if path.ends_with(".fsi") => tree_sitter_fsharp::LANGUAGE_SIGNATURE,
+                                "F#" => tree_sitter_fsharp::LANGUAGE_FSHARP,
+                                "TypeScript" if !path.ends_with(".tsx") => tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
+                                "TypeScript" | "TSX" => tree_sitter_typescript::LANGUAGE_TSX,
+                                "Fortran Free Form" => tree_sitter_fortran::LANGUAGE,
+                                "C#" => tree_sitter_c_sharp::LANGUAGE,
+                                "C++" => tree_sitter_cpp::LANGUAGE,
+                                "Objective-C" => tree_sitter_objc::LANGUAGE,
+                                "Protocol Buffer" => tree_sitter_proto::LANGUAGE,
+                            }
+                            Shell tree_sitter_bash
+                            C tree_sitter_c
+                            Clojure tree_sitter_clojure_orchard
+                            CMake tree_sitter_cmake
+                            CSS tree_sitter_css
+                            Dart tree_sitter_dart
+                            Dockerfile tree_sitter_dockerfile_orchard
+                            Go tree_sitter_go
+                            Haskell tree_sitter_haskell
+                            HCL tree_sitter_hcl
+                            HTML tree_sitter_html
+                            Java tree_sitter_java
+                            JavaScript tree_sitter_javascript
+                            JSON tree_sitter_json
+                            Julia tree_sitter_julia
+                            Kotlin tree_sitter_kotlin_ng
+                            Lua tree_sitter_lua
+                            Makefile tree_sitter_make
+                            Markdown tree_sitter_md
+                            MATLAB tree_sitter_matlab
+                            PowerShell tree_sitter_powershell
+                            Python tree_sitter_python
+                            R tree_sitter_r
+                            Ruby tree_sitter_ruby
+                            Rust tree_sitter_rust
+                            Scala tree_sitter_scala
+                            Solidity tree_sitter_solidity
+                            TOML tree_sitter_toml_ng
+                            YAML tree_sitter_yaml
+                            Zig tree_sitter_zig
+                            Starlark tree_sitter_starlark
+                            Swift tree_sitter_swift
+                            Perl tree_sitter_perl
+                            SQL tree_sitter_sequel
+                            Elixir tree_sitter_elixir
+                            Erlang tree_sitter_erlang
+                            Nix tree_sitter_nix
+                            Fortran tree_sitter_fortran
+                        ));
+                    }
                 }
             }
-            }
+
             let Some(fallback) = languages[0].or(languages[1]) else {
                 return Ok((name, None));
             };
+
             let [old, new] =
                 [0, 1].map(|i| slices(sources[i], languages[i].unwrap_or(fallback).into()));
+
             let mut delta = [old.len(), new.len()];
             // Patience gives smaller diffs than the default Myers, whose heuristics kick in on
             // long lists, and is about as fast. RawMyers is minimal but far too slow on large
@@ -331,6 +360,7 @@ fn inner_main(
                     delta = delta.map(|count| count - len);
                 }
             }
+
             Ok((name, Some(delta)))
         })
         .collect::<Result<Vec<_>>>()?;
@@ -339,11 +369,13 @@ fn inner_main(
         let Some([removed, added]) = delta else {
             return "<unsupported>".into();
         };
+
         // With `net`, what was both added and removed cancels out.
         let common = net as usize * added.min(removed);
         if paths.len() < 2 || added + removed == 2 * common {
             return (added - common).to_string();
         }
+
         [("+", added, 32), ("-", removed, 31)]
             .into_iter()
             .filter(|part| part.1 > common)
@@ -358,6 +390,7 @@ fn inner_main(
             .collect::<Vec<_>>()
             .join(" ")
     };
+
     // Unsupported if every file is.
     let total = show(
         deltas
@@ -366,17 +399,21 @@ fn inner_main(
             .reduce(|[a, b], [c, d]| [a + c, b + d])
             .or((!rows.is_empty() || deltas.is_empty()).then_some([0; 2])),
     );
+
     for (name, delta) in deltas {
         rows.insert(name, show(delta));
     }
+
     if oneline || !list {
         return Ok(total + "\n");
     }
+
     let width = rows.keys().map(|name| display(name).chars().count()).max();
     let output: String = rows
         .iter()
         .map(|(name, value)| format!("{:1$} | {value}\n", display(name), width.unwrap_or(0)))
         .collect();
+
     Ok(output
         + &format!(
             "{} {}file{}, {total} nodes total\n",
