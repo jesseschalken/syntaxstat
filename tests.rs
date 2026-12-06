@@ -562,6 +562,14 @@ fn every_language_is_counted() {
         ("a.vhdl", "entity A is\nend;\n", 5),
         (".gitignore", "# a\n/b\n!*.c\n", 5),
         (".dockerignore", "a/b\n", 3),
+        ("a.svg", "<svg/>\n", 3),
+        ("a.xslt", "<a/>\n", 3),
+        ("a.plist", "<?xml version=\"1.0\"?>\n<plist/>\n", 11),
+        ("a.ilproj", "<a/>\n", 3),
+        ("a.jsonc", "// a\n[1]\n", 3),
+        ("a.ipynb", "[1]\n", 3),
+        ("a.arb", "[1]\n", 3),
+        ("a.gradle.kts", "val x = 1\n", 4),
     ];
     let failures: Vec<String> = files
         .iter()

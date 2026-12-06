@@ -394,6 +394,8 @@ fn inner_main(
                     let language = match path.rsplit('.').next() {
                         Some("dts" | "dtsi" | "dtso" | "its") => Some("Device Tree"),
                         Some("nwk" | "nh" | "nhx") => Some("Newick"),
+                        Some("ilproj") => Some("XML"),
+                        Some("arb") => Some("JSON"),
                         _ => linguist::detect_language(&*path, Some(source))
                             .or_else(|error| match &error {
                                 // Very long lines can exceed the backtracking limit of
@@ -424,7 +426,7 @@ fn inner_main(
                                 "OCaml" if path.ends_with(".mli") => tree_sitter_ocaml::LANGUAGE_OCAML_INTERFACE,
                                 "OCaml" => tree_sitter_ocaml::LANGUAGE_OCAML,
                                 "PHP" => tree_sitter_php::LANGUAGE_PHP,
-                                "XML" => tree_sitter_xml::LANGUAGE_XML,
+                                "XML" | "SVG" | "XSLT" | "XML Property List" => tree_sitter_xml::LANGUAGE_XML,
                                 "F#" if path.ends_with(".fsi") => tree_sitter_fsharp::LANGUAGE_SIGNATURE,
                                 "F#" => tree_sitter_fsharp::LANGUAGE_FSHARP,
                                 "TypeScript" if !path.ends_with(".tsx") => tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
@@ -440,6 +442,9 @@ fn inner_main(
                                 "Device Tree" => tree_sitter_devicetree::LANGUAGE,
                                 "Ignore List" => konomanoasa_tree_sitter_gitignore::LANGUAGE,
                                 "Emacs Lisp" => tree_sitter_elisp::LANGUAGE,
+                                "JSON" | "JSON with Comments" | "Jupyter Notebook" | "OASv2-json" | "OASv3-json" => tree_sitter_json::LANGUAGE,
+                                "YAML" | "OASv2-yaml" | "OASv3-yaml" => tree_sitter_yaml::LANGUAGE,
+                                "Kotlin" | "Gradle Kotlin DSL" => tree_sitter_kotlin_ng::LANGUAGE,
                                 "fish" => unsafe { LanguageFn::from_raw(tree_sitter_fish) },
                             }
                             Shell tree_sitter_bash
@@ -455,9 +460,7 @@ fn inner_main(
                             HTML tree_sitter_html
                             Java tree_sitter_java
                             JavaScript tree_sitter_javascript
-                            JSON tree_sitter_json
                             Julia tree_sitter_julia
-                            Kotlin tree_sitter_kotlin_ng
                             Lua tree_sitter_lua
                             Makefile tree_sitter_make
                             Markdown tree_sitter_md
@@ -470,7 +473,6 @@ fn inner_main(
                             Scala tree_sitter_scala
                             Solidity tree_sitter_solidity
                             TOML tree_sitter_toml_ng
-                            YAML tree_sitter_yaml
                             Zig tree_sitter_zig
                             Starlark tree_sitter_starlark
                             Swift tree_sitter_swift
