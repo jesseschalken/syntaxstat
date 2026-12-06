@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # Type check with: uvx pyrefly check -p strict bench.py
+# Lint and format with: uvx ruff check --fix bench.py && uvx ruff format bench.py
 """Runs syntaxstat on large Git repositories and reports how long it takes.
 
 The repositories are cloned into bench-repos/ the first time, which needs about 13 GB, and reused
@@ -30,7 +31,12 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-EXE = ROOT / "target" / "release" / ("syntaxstat.exe" if os.name == "nt" else "syntaxstat")
+EXE = (
+    ROOT
+    / "target"
+    / "release"
+    / ("syntaxstat.exe" if os.name == "nt" else "syntaxstat")
+)
 
 REPOS = {
     url.split("/")[1]: url
@@ -87,13 +93,15 @@ def usage(process: subprocess.Popen[bytes]) -> tuple[float, int]:
                 ("others", ctypes.c_size_t * 7),
             ]
 
+        kernel32 = ctypes.windll.kernel32
+        # The number is PROCESS_QUERY_LIMITED_INFORMATION.
+        handle = wintypes.HANDLE(kernel32.OpenProcess(0x1000, False, process.pid))
         process.wait()
-        handle = wintypes.HANDLE(int(getattr(process, "_handle")))
         times = [wintypes.FILETIME() for _ in range(4)]
         memory = MemoryCounters(size=ctypes.sizeof(MemoryCounters))
-        kernel32 = ctypes.windll.kernel32
         kernel32.GetProcessTimes(handle, *map(ctypes.byref, times))
         kernel32.K32GetProcessMemoryInfo(handle, ctypes.byref(memory), memory.size)
+        kernel32.CloseHandle(handle)
         # The last two are the kernel and user time, in units of 100 ns.
         cpu = sum((t.dwHighDateTime << 32) + t.dwLowDateTime for t in times[2:]) / 1e7
         return cpu, memory.peak
@@ -121,10 +129,14 @@ def run(paths: list[str], timeout: float) -> Result | str:
         error = stderr.read().decode(errors="replace").strip()
 
     if process.returncode != 0:
-        return f"timed out after {timeout:g} s" if wall >= timeout else error or "failed"
+        return (
+            f"timed out after {timeout:g} s" if wall >= timeout else error or "failed"
+        )
 
     rows = [line.strip().rsplit(" | ", 1) for line in output[:-1]]
-    unsupported = [Path(name.rstrip()) for name, value in rows if value == "<unsupported>"]
+    unsupported = [
+        Path(name.rstrip()) for name, value in rows if value == "<unsupported>"
+    ]
     return Result(
         wall=wall,
         cpu=cpu,
@@ -162,6 +174,7 @@ def clone(name: str, directory: Path) -> str | None:
         ["git", "clone", "--quiet", f"--depth={DEPTH}", "--single-branch"]
         + [f"--config={option}" for option in options]
         + [f"https://github.com/{REPOS[name]}.git", partial],
+        check=False,
         stderr=subprocess.PIPE,
         text=True,
         errors="replace",
@@ -172,7 +185,9 @@ def clone(name: str, directory: Path) -> str | None:
     return None
 
 
-def make_writable(function: Callable[[str], object], path: str, error: BaseException) -> None:
+def make_writable(
+    function: Callable[[str], object], path: str, error: BaseException
+) -> None:
     """Lets shutil.rmtree delete Git's read-only files on Windows."""
     if not isinstance(error, FileNotFoundError):
         os.chmod(path, 0o700)
@@ -189,7 +204,15 @@ def measure_diff(repo: Path, commits: int, runs: int, timeout: float) -> Result 
         command = shlex.join(str(part).replace("\\", "/") for part in command)
         git = subprocess.run(
             ["git", "-c", f'difftool.bench.cmd={command} "$LOCAL" "$REMOTE"']
-            + ["difftool", "--dir-diff", "--no-prompt", "--tool=bench", f"HEAD~{commits}", "HEAD"],
+            + [
+                "difftool",
+                "--dir-diff",
+                "--no-prompt",
+                "--tool=bench",
+                f"HEAD~{commits}",
+                "HEAD",
+            ],
+            check=False,
             cwd=repo,
             capture_output=True,
             text=True,
@@ -217,14 +240,28 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("repos", nargs="*", metavar="REPO", help=f"any of: {', '.join(REPOS)}")
-    parser.add_argument("--dir", type=Path, default=ROOT / "bench-repos", help="where to clone to")
-    parser.add_argument("--runs", type=int, default=2, help="keep the fastest of this many runs [2]")
-    parser.add_argument("--timeout", type=float, default=300, help="seconds allowed per run [300]")
-    parser.add_argument("--limit", type=float, default=2, help="mark slower runs with a * [2]")
-    parser.add_argument("--no-diffs", action="store_true", help="only count whole repositories")
+    parser.add_argument(
+        "repos", nargs="*", metavar="REPO", help=f"any of: {', '.join(REPOS)}"
+    )
+    parser.add_argument(
+        "--dir", type=Path, default=ROOT / "bench-repos", help="where to clone to"
+    )
+    parser.add_argument(
+        "--runs", type=int, default=2, help="keep the fastest of this many runs [2]"
+    )
+    parser.add_argument(
+        "--timeout", type=float, default=300, help="seconds allowed per run [300]"
+    )
+    parser.add_argument(
+        "--limit", type=float, default=2, help="mark slower runs with a * [2]"
+    )
+    parser.add_argument(
+        "--no-diffs", action="store_true", help="only count whole repositories"
+    )
     # Git runs the script again with this to measure a diff.
-    parser.add_argument("--measure", nargs=3, metavar=("RESULT", "OLD", "NEW"), help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--measure", nargs=3, metavar=("RESULT", "OLD", "NEW"), help=argparse.SUPPRESS
+    )
     args = parser.parse_args()
 
     if args.measure:
@@ -249,8 +286,12 @@ def main() -> int:
 
     failed = 0
     types: Counter[str] = Counter()
-    print(f"\n{os.cpu_count()} threads available, fastest of {args.runs} runs, * over {args.limit:g} s")
-    print(f"\n{'':24} {'time':>9}  {'cores':>5} {'memory':>9} {'files':>8} {'unsupported':>11}  tokens")
+    print(
+        f"\n{os.cpu_count()} threads available, fastest of {args.runs} runs, * over {args.limit:g} s"
+    )
+    print(
+        f"\n{'':24} {'time':>9}  {'cores':>5} {'memory':>9} {'files':>8} {'unsupported':>11}  tokens"
+    )
     for name in names:
         error = errors[name]
         result = error or measure([str(directory / name)], args.runs, args.timeout)
@@ -264,7 +305,11 @@ def main() -> int:
             continue
         for commits in COMMITS:
             result = measure_diff(directory / name, commits, args.runs, args.timeout)
-            report(f"  last {commits} commit{'s' if commits > 1 else ''}", result, args.limit)
+            report(
+                f"  last {commits} commit{'s' if commits > 1 else ''}",
+                result,
+                args.limit,
+            )
             failed += isinstance(result, str)
 
     print("\nMost common unsupported files:")
