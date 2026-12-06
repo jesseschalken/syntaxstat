@@ -209,6 +209,17 @@ fn display(path: &Path) -> String {
 }
 
 fn main() -> Result<()> {
+    // Parsing allocates a lot, which takes about 15% less CPU time than with Windows' allocator.
+    // SAFETY: the functions belong together, and nothing has used tree-sitter yet.
+    unsafe {
+        tree_sitter::set_allocator(Some(tree_sitter::Allocator {
+            malloc: libmimalloc_sys::mi_malloc,
+            calloc: libmimalloc_sys::mi_calloc,
+            realloc: libmimalloc_sys::mi_realloc,
+            free: libmimalloc_sys::mi_free,
+        }));
+    }
+
     anstyle_query::windows::enable_ansi_colors();
     match inner_main(
         &std::env::args()
