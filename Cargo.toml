@@ -1,11 +1,11 @@
 [package]
-name = "astsizediff"
+name = "syntaxstat"
 version = "0.1.0"
 edition = "2024"
-description = "A Git diff driver that reports the change in tree-sitter syntax node counts"
+description = "A Git diff driver that reports the number of syntax tokens added and removed"
 
 [[bin]]
-name = "astsizediff"
+name = "syntaxstat"
 path = "main.rs"
 
 [dependencies]

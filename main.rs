@@ -19,8 +19,8 @@ struct UsageError;
 
 impl fmt::Display for UsageError {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str("usage: astsizediff [--summary | --oneline] [--net] [--] [PATH [PATH]]
-       astsizediff [OPTIONS] [--] PATH OLD_FILE OLD_HEX OLD_MODE NEW_FILE NEW_HEX NEW_MODE [NEW_PATH RENAME_INFO]")
+        f.write_str("usage: syntaxstat [--summary | --oneline] [--net] [--] [PATH [PATH]]
+       syntaxstat [OPTIONS] [--] PATH OLD_FILE OLD_HEX OLD_MODE NEW_FILE NEW_HEX NEW_MODE [NEW_PATH RENAME_INFO]")
     }
 }
 
@@ -38,9 +38,9 @@ macro_rules! grammar {
     };
 }
 
-/// Splits source code into the pieces of text owned by each syntax node, in order, leaving out
-/// comments. A leaf owns all of its text. Any other node owns the text between its children.
-/// That is trimmed, and dropped if it is only whitespace, unless it is literal text.
+/// Splits source code into tokens: the pieces of text owned by each syntax node, in order,
+/// leaving out comments. A leaf owns all of its text. Any other node owns the text between its
+/// children. That is trimmed, and dropped if it is only whitespace, unless it is literal text.
 fn slices(source: &str, language: tree_sitter::Language) -> Vec<&str> {
     let mut parser = tree_sitter::Parser::new();
     parser.set_language(&language).unwrap();
@@ -416,7 +416,7 @@ fn inner_main(
 
     Ok(output
         + &format!(
-            "{} {}file{}, {total} nodes total\n",
+            "{} {}file{}, {total} tokens total\n",
             rows.len(),
             if paths.len() < 2 { "" } else { "changed " },
             if rows.len() == 1 { "" } else { "s" },
