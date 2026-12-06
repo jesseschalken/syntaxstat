@@ -10,8 +10,15 @@ use std::{
 };
 
 use rayon::prelude::*;
+use tree_sitter_fish as _;
+use tree_sitter_language::LanguageFn;
 
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
+
+// The crate for Fish has no `LANGUAGE` constant like the others do.
+unsafe extern "C" {
+    fn tree_sitter_fish() -> *const ();
+}
 
 /// The arguments were invalid, so the usage should be shown.
 #[derive(Debug)]
@@ -46,6 +53,7 @@ fn slices(source: &str, language: tree_sitter::Language) -> Vec<&str> {
     parser.set_language(&language).unwrap();
     let tree = parser.parse(source, None).unwrap();
 
+    let root = tree.root_node().kind();
     let mut slices = vec![];
     // This is after any byte order mark.
     let mut position = tree.root_node().start_byte();
@@ -67,8 +75,11 @@ fn slices(source: &str, language: tree_sitter::Language) -> Vec<&str> {
 
         // Most grammars call comments `comment`, `line_comment`, `block_comment` or similar, and
         // XML calls them `Comment`. The exception is SQL's `keyword_comment`, which is the
-        // keyword in `COMMENT ON TABLE`.
-        if kind.ends_with("omment") && kind != "keyword_comment"
+        // keyword in `COMMENT ON TABLE`. LaTeX also uses `comment` for the text of a
+        // `verbatim` environment.
+        if kind.ends_with("omment")
+            && kind != "keyword_comment"
+            && node.parent().is_none_or(|parent| parent.kind() != "verbatim_environment")
             || matches!(
                 kind,
                 "pod" // Perl: documentation, from `=pod` to `=cut`
@@ -76,11 +87,14 @@ fn slices(source: &str, language: tree_sitter::Language) -> Vec<&str> {
                     | "haddock" // Haskell: documentation, `-- | ...`
                     | "xml_doc" // F#: documentation, `/// ...`
                     | "dis_expr" // Clojure: an expression discarded with `#_`
+                    | "comment_environment" // LaTeX: `\begin{comment} ... \end{comment}`
             )
             // Markdown: any block of HTML, so only skip it if it is a single comment.
             || kind == "html_block"
                 && text.starts_with("<!--")
                 && !text.trim_end_matches("-->").contains("-->")
+            // Assembly, Fish and others: a line break that ends a statement.
+            || text.is_empty() && !node.is_named()
         {
             position = end;
             continue;
@@ -95,26 +109,38 @@ fn slices(source: &str, language: tree_sitter::Language) -> Vec<&str> {
                 kind,
                 "AttValue" // XML: attribute value, around `&amp;`
                     | "PseudoAttValue" // XML: the same in `<?xml-stylesheet ...?>`
+                    | "byte_string" // Racket: `#"..."`
                     | "code_fence_content" // Markdown: fenced code, around the `>` of a quote
                     | "double_quote_scalar" // YAML: `"..."`, around escapes
+                    | "double_quote_string" // Fish: `"..."`, around `$x` and escapes
                     | "double_quoted_string" // Dockerfile: `"..."`, around `$x` and escapes
                     | "expandable_string_literal" // PowerShell: `"..."`, around `$x` and `$(...)`
                     | "format_string" // F#: `$"..."`, around `{...}`
                     | "heredoc_body" // Shell and PHP: heredoc, around `$x`
                     | "heredoc_content" // Perl: heredoc, around `$x`
+                    | "here_string" // Racket: `#<<END ... END`
                     | "indented_code_block" // Markdown: code indented by four spaces
                     | "inline" // Markdown: text of a paragraph, heading, etc., around punctuation
                     | "interpolated_string" // Scala: `s"..."`, around `$x` and `${...}`
                     | "link_title" // Markdown: `"..."` in `[name]: url "..."`, around punctuation
                     | "quoted_element" // CMake: `"..."`, around `${...}` and escapes
                     | "quoted_template" // HCL: `"..."`, for the spaces around `${...}`
+                    | "regex" // Racket: `#rx"..."` and `#px"..."`
                     | "regexp_content" // Perl: `m/.../` and `qr/.../`, around `$x` and escapes
                     | "replacement" // Perl: second part of `s/.../.../`, around `$x` and escapes
                     | "shell_text" // Makefile: a recipe line, around `$(...)`
                     | "single_quote_scalar" // YAML: `'...'`, around `''`
-                    | "string" // F#, Makefile, Protocol Buffer, Scala, Solidity and TOML: `"..."`
+                    | "single_quote_string" // Fish: `'...'`, around escapes
+                    | "str_lit" // Common Lisp: `"..."`, around `format` directives such as `~a`
+                    // F#, Makefile, Protocol Buffer, Racket, Scala, Scheme, Solidity and TOML: `"..."`
+                    | "string"
                     | "string_content" // Lua, OCaml, Perl, Python, R and Starlark: inside `"..."`
-                    | "text" // Makefile: value of a variable or argument, around `$(...)`
+            )
+            // These kinds are code in other languages, so check the kind of the root as well.
+            || matches!(
+                (root, kind),
+                ("document", "string_literal") // Device Tree: `"..."`, around escapes
+                    | ("makefile", "text") // Makefile: value or argument, around `$(...)`
             );
 
         stack.push((end, literal, None));
@@ -294,9 +320,18 @@ fn inner_main(
                         sides[i].0.into()
                     };
 
-                    if let Some(language) = linguist::detect_language(&*path, Some(source))?.first() {
+                    // Linguist does not know these languages.
+                    let language = match path.rsplit('.').next() {
+                        Some("dts" | "dtsi" | "dtso" | "its") => Some("Device Tree"),
+                        Some("nwk" | "nh" | "nhx") => Some("Newick"),
+                        _ => linguist::detect_language(&*path, Some(source))?
+                            .first()
+                            .map(|language| language.name),
+                    };
+
+                    if let Some(language) = language {
                         languages[i] = Some(grammar!(
-                            language.name,
+                            language,
                             {
                                 "OCaml" if path.ends_with(".mli") => tree_sitter_ocaml::LANGUAGE_OCAML_INTERFACE,
                                 "OCaml" => tree_sitter_ocaml::LANGUAGE_OCAML,
@@ -311,6 +346,12 @@ fn inner_main(
                                 "C++" => tree_sitter_cpp::LANGUAGE,
                                 "Objective-C" => tree_sitter_objc::LANGUAGE,
                                 "Protocol Buffer" => tree_sitter_proto::LANGUAGE,
+                                "Apex" => tree_sitter_sfapex::apex::LANGUAGE,
+                                "Assembly" | "Unix Assembly" | "Motorola 68K Assembly" => tree_sitter_asm::LANGUAGE,
+                                "Common Lisp" => tree_sitter_commonlisp::LANGUAGE_COMMONLISP,
+                                "Device Tree" => tree_sitter_devicetree::LANGUAGE,
+                                "Emacs Lisp" => tree_sitter_elisp::LANGUAGE,
+                                "fish" => unsafe { LanguageFn::from_raw(tree_sitter_fish) },
                             }
                             Shell tree_sitter_bash
                             C tree_sitter_c
@@ -350,6 +391,16 @@ fn inner_main(
                             Erlang tree_sitter_erlang
                             Nix tree_sitter_nix
                             Fortran tree_sitter_fortran
+                            Ada tree_sitter_ada
+                            Elm tree_sitter_elm
+                            Gleam tree_sitter_gleam
+                            TeX codebook_tree_sitter_latex
+                            Newick tree_sitter_newick
+                            Pascal tree_sitter_pascal
+                            QML tree_sitter_qmljs
+                            Racket tree_sitter_racket
+                            Scheme tree_sitter_scheme
+                            VHDL tree_sitter_vhdl
                         ));
                     }
                 }

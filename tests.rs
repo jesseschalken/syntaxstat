@@ -470,7 +470,7 @@ fn every_language_is_counted() {
         ("a.cmake", "set(A b)\n", 5),
         ("a.css", "a { b: c; }\n", 7),
         ("a.dart", "var x;\n", 3),
-        ("Dockerfile", "FROM a\n", 3),
+        ("Dockerfile", "FROM a\n", 2),
         ("a.go", "package a\n", 2),
         ("a.hs", "x = y\n", 3),
         ("a.hcl", "a = 1\n", 3),
@@ -483,7 +483,7 @@ fn every_language_is_counted() {
         ("a.lua", "x = 1\n", 3),
         ("Makefile", "A = b\n", 3),
         ("a.md", "# A\n", 2),
-        ("a.matlab", "x = 1\n", 4),
+        ("a.matlab", "x = 1\n", 3),
         ("a.ml", "let x = 1\n", 4),
         ("a.mli", "val x : int\n", 4),
         ("a.php", "<?php f();\n", 5),
@@ -513,6 +513,23 @@ fn every_language_is_counted() {
         ("a.f", "      program a\n      end\n", 3),
         ("a.nix", "{ a = 1; }\n", 6),
         ("a.proto", "syntax = \"proto3\";\n", 6),
+        ("a.ads", "package A is\nend A;\n", 6),
+        ("a.apex", "class A {}\n", 4),
+        ("a.asm", "section .text\nret\n", 3),
+        ("a.s", ".globl a\na:\n", 4),
+        ("a.lisp", "(a b)\n", 4),
+        ("a.dts", "/ { a = <1>; };\n", 10),
+        ("a.elm", "x = 1\n", 3),
+        ("a.el", "(a b)\n", 4),
+        ("a.fish", "echo a\n", 2),
+        ("a.gleam", "const a = 1\n", 4),
+        ("a.tex", "\\textbf{a}\n", 4),
+        ("a.nwk", "(A,B);\n", 6),
+        ("a.pas", "program A;\nbegin\nend.\n", 6),
+        ("a.qml", "Item {}\n", 3),
+        ("a.rkt", "(a b)\n", 4),
+        ("a.scm", "(a b)\n", 4),
+        ("a.vhdl", "entity A is\nend;\n", 5),
     ];
     let failures: Vec<String> = files
         .iter()
@@ -555,6 +572,10 @@ fn comments_are_not_counted() {
     assert_ne!(count("a.md", "<p>a</p>\n"), "0");
     // SQL's COMMENT keyword is not a comment: COMMENT ON TABLE a IS 'b' ;
     assert_eq!(count("a.sql", "COMMENT ON TABLE a IS 'b';\n"), "7");
+    let latex = |name| format!("\\begin{{{name}}}\na\n\\end{{{name}}}\n");
+    assert_eq!(count("a.tex", &latex("comment")), "0");
+    // \begin { verbatim } a \end { verbatim }
+    assert_eq!(count("a.tex", &latex("verbatim")), "9");
 }
 
 #[test]
@@ -588,11 +609,20 @@ fn whitespace_around_escapes_in_strings_is_significant() {
         ("a.cmake", "set(A \"${b}${c}\")\n", "set(A \"${b} ${c}\")\n"),
         ("a.fs", "let x = $\"{b}{c}\"\n", "let x = $\"{b} {c}\"\n"),
         ("a.hcl", "a = \"${b}${c}\"\n", "a = \"${b} ${c}\"\n"),
+        (
+            "a.dts",
+            "/ { a = \"\\n\\n\"; };\n",
+            "/ { a = \"\\n \\n\"; };\n",
+        ),
+        ("a.fish", "a \"$b$c\"\n", "a \"$b $c\"\n"),
+        ("a.lisp", "(a \"~a~a\")\n", "(a \"~a ~a\")\n"),
         ("a.lua", "x = \"\\n\\n\"\n", "x = \"\\n \\n\"\n"),
         ("a.md", "*a*`b`\n", "*a* `b`\n"),
         ("a.ml", "let x = \"\\n\\n\"\n", "let x = \"\\n \\n\"\n"),
         ("a.py", "x = \"\\n\\n\"\n", "x = \"\\n \\n\"\n"),
         ("a.r", "x <- \"\\n\\n\"\n", "x <- \"\\n \\n\"\n"),
+        ("a.rkt", "(a \"\\n\\n\")\n", "(a \"\\n \\n\")\n"),
+        ("a.scm", "(a \"\\n\\n\")\n", "(a \"\\n \\n\")\n"),
         ("a.toml", "a = \"\\n\\n\"\n", "a = \"\\n \\n\"\n"),
         ("a.yaml", "a: \"\\n\\n\"\n", "a: \"\\n \\n\"\n"),
     ] {
@@ -611,6 +641,16 @@ fn whitespace_around_code_without_its_own_node_is_ignored() {
         diff("a.dart", "var x = 'a' 'b';\n", "var x = 'a'   'b';\n"),
         "0"
     );
+    assert_eq!(diff("a.tex", "a b\n", "a\n  b\n"), "0");
+    // These grammars have nodes for line breaks.
+    for (name, before, after) in [
+        ("a.asm", "ret\nret\n", "ret\n\n\nret\n"),
+        ("a.dockerfile", "FROM a\nRUN b\n", "FROM a\n\n\nRUN b\n"),
+        ("a.fish", "a\nb\n", "a\n\n\nb\n"),
+        ("a.matlab", "a\nb\n", "a\n\n\nb\n"),
+    ] {
+        assert_eq!(diff(name, before, after), "0", "{name}");
+    }
     // These grammars have no nodes for the ; and \.
     assert_eq!(diff("a.matlab", "x = [1;2];\n", "x = [1;\n  2];\n"), "0");
     assert_eq!(diff("a.sh", "a \\\n  b\n", "a \\\n      b\n"), "0");
