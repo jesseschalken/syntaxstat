@@ -50,12 +50,12 @@ Pass a directory to get a size for the whole tree along with the total.
 
 ```
 $ syntaxstat my_project/
-Cargo.lock             | 76
-Cargo.toml             | 3
-README.md              | 42
-src/detection_rules.rs | 259
-src/main.rs            | 12
-5 files, 392 tokens total
+ Cargo.lock             | 76
+ Cargo.toml             | 3
+ README.md              | 42
+ src/detection_rules.rs | 259
+ src/main.rs            | 12
+ 5 files, 392 tokens total
 ```
 
 Files ignored by Git are left out, as are any listed in `.ignore` or `.rgignore` files. `.gitignore` files only apply inside a Git repository.
@@ -71,19 +71,19 @@ Pass two directories to get the difference for each changed file, along with the
 
 ```
 $ syntaxstat my_project/ my_project2/
-Cargo.lock             | +38
-Cargo.toml             | -85
-README.md              | +641 -12
-src/detection_rules.rs | 0
-src/main.rs            | +12 -53
-5 changed files, +691 -150 tokens total
+ Cargo.lock             | +38
+ Cargo.toml             | -85
+ README.md              | +641 -12
+ src/detection_rules.rs | 0
+ src/main.rs            | +12 -53
+ 5 changed files, +691 -150 tokens total
 ```
 
 A moved file is shown as such without contributing to the count. Only unmodified files are detected as moved.
 
 ```
-src/util/mod.rs | moved from src/util.rs
-src/util.rs     | moved to src/util/mod.rs
+ src/util/mod.rs | moved from src/util.rs
+ src/util.rs     | moved to src/util/mod.rs
 ```
 
 Unsupported file types show `<unsupported>` and don't contribute to the count.
@@ -98,11 +98,11 @@ Use `git difftool -d -x syntaxstat` to use it as a `git` diff tool:
 
 ```
 $ git difftool -d -x syntaxstat HEAD~2 HEAD
-Cargo.lock  | +90 -6
-Cargo.toml  | +9 -3
-README.md   | +5 -3
-src/main.rs | +1423 -406
-4 changed files, +1527 -418 tokens total
+ Cargo.lock  | +90 -6
+ Cargo.toml  | +9 -3
+ README.md   | +5 -3
+ src/main.rs | +1423 -406
+ 4 changed files, +1527 -418 tokens total
 ```
 
 You can define this as an alias:

@@ -144,7 +144,7 @@ fn one_file_is_counted() {
     assert_eq!(run(&["--", &path]), "3\n");
     assert_eq!(
         run(&["--summary", &path]),
-        "a.py | 3\n1 file, 3 tokens total\n"
+        " a.py | 3\n 1 file, 3 tokens total\n"
     );
 }
 
@@ -155,7 +155,7 @@ fn stdin_is_counted() {
     assert_eq!(count("hello"), "<unsupported>\n");
     assert_eq!(
         inner_main(&["--summary"], || Ok("hello".into()), false).unwrap(),
-        "- | <unsupported>\n1 file, <unsupported> tokens total\n"
+        " - | <unsupported>\n 1 file, <unsupported> tokens total\n"
     );
 }
 
@@ -164,7 +164,7 @@ fn one_directory_is_counted() {
     let dir = TempDir::new(&[("a.py", "x = 1\n"), ("lib/b.py", "y\n")]);
     assert_eq!(
         run(&[&dir.path("")]),
-        "a.py     | 3\nlib/b.py | 1\n2 files, 4 tokens total\n"
+        " a.py     | 3\n lib/b.py | 1\n 2 files, 4 tokens total\n"
     );
     assert_eq!(run(&["--oneline", &dir.path("")]), "4\n");
 }
@@ -179,7 +179,7 @@ fn ignored_files_and_the_git_directory_are_left_out() {
     ]);
     assert_eq!(
         run(&[&dir.path("")]),
-        ".gitignore | 1\n.hidden.py | 3\n2 files, 4 tokens total\n"
+        " .gitignore | 1\n .hidden.py | 3\n 2 files, 4 tokens total\n"
     );
 }
 
@@ -194,7 +194,7 @@ fn two_files_are_compared() {
     assert_eq!(run(&[&a, &a]), "0\n");
     assert_eq!(
         run(&["--summary", &a, &b]),
-        "b.py | +2 -1\n1 changed file, +2 -1 tokens total\n"
+        " b.py | +2 -1\n 1 changed file, +2 -1 tokens total\n"
     );
     assert_eq!(
         inner_main(&[&a, &b], no_stdin, true).unwrap(),
@@ -207,7 +207,7 @@ fn a_file_is_compared_with_a_directory() {
     let dir = TempDir::new(&[("a.py", "x = 1\n"), ("dir/a.py", "x = 2\n")]);
     assert_eq!(
         run(&[&dir.path("a.py"), &dir.path("dir")]),
-        "a.py | +1 -1\n1 changed file, +1 -1 tokens total\n"
+        " a.py | +1 -1\n 1 changed file, +1 -1 tokens total\n"
     );
 }
 
@@ -232,7 +232,7 @@ fn git_diff_driver_arguments_are_accepted() {
     // A missing file is like an empty directory, and control characters in names are escaped.
     assert_eq!(
         run(&["--summary", "a\n.py", "/dev/null", "0", "0", &new, "0", "0"]),
-        "\"a\\n.py\" | +4\n1 changed file, +4 tokens total\n"
+        " \"a\\n.py\" | +4\n 1 changed file, +4 tokens total\n"
     );
 }
 
@@ -316,14 +316,14 @@ fn directories_show_only_changed_files() {
                 ("same.py", "x = 1\n"),
             ],
         ),
-        "added.py   | +1\n\
-         changed.py | +1 -1\n\
-         removed.py | -3\n\
-         3 changed files, +2 -4 tokens total\n"
+        " added.py   | +1\n\
+         \x20changed.py | +1 -1\n\
+         \x20removed.py | -3\n\
+         \x203 changed files, +2 -4 tokens total\n"
     );
     assert_eq!(
         compare(&[("a.py", "x\n")], &[("a.py", "x\n")]),
-        "0 changed files, 0 tokens total\n"
+        " 0 changed files, 0 tokens total\n"
     );
 }
 
@@ -334,9 +334,9 @@ fn identical_files_are_moved() {
             &[("a.py", "x = 1\n"), ("same.py", "y = 2\n")],
             &[("lib/b.py", "x = 1\n"), ("same.py", "y = 2\n")],
         ),
-        "a.py     | moved to lib/b.py\n\
-         lib/b.py | moved from a.py\n\
-         2 changed files, 0 tokens total\n"
+        " a.py     | moved to lib/b.py\n\
+         \x20lib/b.py | moved from a.py\n\
+         \x202 changed files, 0 tokens total\n"
     );
 }
 
@@ -344,7 +344,7 @@ fn identical_files_are_moved() {
 fn changed_files_are_not_moved() {
     assert_eq!(
         compare(&[("a.py", "x = 1\n")], &[("b.py", "x = 2\n")]),
-        "a.py | -3\nb.py | +3\n2 changed files, +3 -3 tokens total\n"
+        " a.py | -3\n b.py | +3\n 2 changed files, +3 -3 tokens total\n"
     );
 }
 
@@ -361,11 +361,11 @@ fn copies_are_not_moved() {
                 ("e.py", "y = 2\n"),
             ],
         ),
-        "b.py | moved to d.py\n\
-         c.py | +3\n\
-         d.py | moved from b.py\n\
-         e.py | +3\n\
-         4 changed files, +6 tokens total\n"
+        " b.py | moved to d.py\n\
+         \x20c.py | +3\n\
+         \x20d.py | moved from b.py\n\
+         \x20e.py | +3\n\
+         \x204 changed files, +6 tokens total\n"
     );
 }
 
@@ -376,11 +376,11 @@ fn links_to_directories_are_not_followed() {
     link_directory(&dir.path("target"), &dir.path("a/link"));
     assert_eq!(
         run(&[&a]),
-        "a.py | 1\nlink | <unsupported>\n2 files, 1 tokens total\n"
+        " a.py | 1\n link | <unsupported>\n 2 files, 1 tokens total\n"
     );
     assert_eq!(
         run(&[&a, &b]),
-        "link | <unsupported>\n1 changed file, <unsupported> tokens total\n"
+        " link | <unsupported>\n 1 changed file, <unsupported> tokens total\n"
     );
     // A link to something that doesn't exist is an error.
     fs::remove_dir_all(dir.path("target")).unwrap();
@@ -450,11 +450,11 @@ fn each_file_is_parsed_by_its_own_name() {
     assert_eq!(run(&[&a, &b]), "-4\n");
     assert_eq!(
         run(&["--summary", &a, &b]),
-        "b.ts | -4\n1 changed file, -4 tokens total\n"
+        " b.ts | -4\n 1 changed file, -4 tokens total\n"
     );
     assert_eq!(
         run(&["--summary", &a, "/dev/null"]),
-        "null | -6\n1 changed file, -6 tokens total\n"
+        " null | -6\n 1 changed file, -6 tokens total\n"
     );
 }
 

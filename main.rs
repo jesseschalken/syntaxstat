@@ -476,12 +476,12 @@ fn inner_main(
     let width = rows.keys().map(|name| display(name).chars().count()).max();
     let output: String = rows
         .iter()
-        .map(|(name, value)| format!("{:1$} | {value}\n", display(name), width.unwrap_or(0)))
+        .map(|(name, value)| format!(" {:1$} | {value}\n", display(name), width.unwrap_or(0)))
         .collect();
 
     Ok(output
         + &format!(
-            "{} {}file{}, {total} tokens total\n",
+            " {} {}file{}, {total} tokens total\n",
             rows.len(),
             if paths.len() < 2 { "" } else { "changed " },
             if rows.len() == 1 { "" } else { "s" },
