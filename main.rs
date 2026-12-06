@@ -207,7 +207,7 @@ fn main() -> Result<()> {
             .skip(1)
             .map(|arg| &*arg.leak())
             .collect::<Vec<_>>(),
-        || Ok(io::read_to_string(io::stdin())?),
+        &|| Ok(io::read_to_string(io::stdin())?),
         io::stdout().is_terminal(),
     ) {
         Err(error) if error.is::<UsageError>() => {
@@ -224,7 +224,7 @@ fn main() -> Result<()> {
 /// what it should print. `read_stdin` is only called if no paths are given.
 fn inner_main(
     args: &[&str],
-    read_stdin: impl FnOnce() -> Result<String>,
+    read_stdin: &dyn Fn() -> Result<String>,
     color: bool,
 ) -> Result<String> {
     let (mut options, mut paths) = (vec![], vec![]);

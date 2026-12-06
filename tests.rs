@@ -99,12 +99,12 @@ fn no_stdin() -> Result<String> {
 }
 
 fn run(args: &[&str]) -> String {
-    inner_main(args, no_stdin, false).unwrap()
+    inner_main(args, &no_stdin, false).unwrap()
 }
 
 /// Runs with arguments that should fail to read something.
 fn assert_unreadable(args: &[&str]) {
-    let error = inner_main(args, no_stdin, false).unwrap_err();
+    let error = inner_main(args, &no_stdin, false).unwrap_err();
     assert!(
         error.is::<io::Error>() || error.is::<ignore::Error>(),
         "{error:?}"
@@ -150,11 +150,11 @@ fn one_file_is_counted() {
 
 #[test]
 fn stdin_is_counted() {
-    let count = |text: &str| inner_main(&[], || Ok(text.into()), false).unwrap();
+    let count = |text: &str| inner_main(&[], &|| Ok(text.into()), false).unwrap();
     assert_eq!(count("#!/usr/bin/env python\nx = 1\n"), "3\n");
     assert_eq!(count("hello"), "<unsupported>\n");
     assert_eq!(
-        inner_main(&["--summary"], || Ok("hello".into()), false).unwrap(),
+        inner_main(&["--summary"], &|| Ok("hello".into()), false).unwrap(),
         " - | <unsupported>\n 1 file, <unsupported> tokens total\n"
     );
 }
@@ -197,7 +197,7 @@ fn two_files_are_compared() {
         " b.py | +2 -1\n 1 changed file, +2 -1 tokens total\n"
     );
     assert_eq!(
-        inner_main(&[&a, &b], no_stdin, true).unwrap(),
+        inner_main(&[&a, &b], &no_stdin, true).unwrap(),
         "\x1b[32m+2\x1b[0m \x1b[31m-1\x1b[0m\n"
     );
 }
@@ -243,7 +243,7 @@ fn invalid_arguments_are_usage_errors() {
         &["--summary", "--oneline"],
         &["a", "b", "c"],
     ] {
-        let error = inner_main(args, no_stdin, false).unwrap_err();
+        let error = inner_main(args, &no_stdin, false).unwrap_err();
         assert!(error.is::<UsageError>());
         assert!(error.to_string().starts_with("usage: syntaxstat"));
     }
@@ -284,7 +284,7 @@ fn unreadable_directories_are_errors() {
 #[test]
 fn unreadable_stdin_is_an_error() {
     let broken = || Err(io::Error::from(io::ErrorKind::BrokenPipe).into());
-    let error = inner_main(&[], broken, false).unwrap_err();
+    let error = inner_main(&[], &broken, false).unwrap_err();
     assert!(error.is::<io::Error>());
 }
 
@@ -294,7 +294,7 @@ fn paths_without_a_file_name_are_errors() {
     let a = dir.path("a.py");
     for before in [&a, "/dev/null"] {
         let args = ["..", before, "0", "0", &a, "0", "0"];
-        let error = inner_main(&args, no_stdin, false).unwrap_err();
+        let error = inner_main(&args, &no_stdin, false).unwrap_err();
         assert!(error.is::<linguist::LinguistError>(), "{error:?}");
     }
 }
