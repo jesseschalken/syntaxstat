@@ -215,7 +215,7 @@ fn main() {
             .map(|arg| &*arg.leak())
             .collect::<Vec<_>>(),
         &|| Ok(io::read_to_string(io::stdin())?),
-        io::stdout().is_terminal(),
+        io::stdout().is_terminal() && !anstyle_query::no_color(),
     ) {
         Ok(output) => print!("{output}"),
         Err(error) => match error.downcast::<clap::Error>() {
