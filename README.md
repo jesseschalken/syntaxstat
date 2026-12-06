@@ -27,7 +27,7 @@ Uses:
 [Install cargo](https://doc.rust-lang.org/cargo/getting-started/installation.html) and then:
 
 ```
-$ cargo install syntaxstat
+$ cargo install --locked syntaxstat
 ```
 
 ## Usage
