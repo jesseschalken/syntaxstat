@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "A Git diff driver that reports the number of syntax tokens added and removed"
 license = "MIT"
+repository = "https://github.com/jesseschalken/syntaxstat"
 
 [[bin]]
 name = "syntaxstat"
