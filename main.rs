@@ -286,7 +286,8 @@ fn inner_main(
             .par_bridge()
             .map(|entry| {
                 let entry = entry?;
-                if entry.metadata()?.is_dir() {
+                let metadata = entry.metadata()?;
+                if metadata.is_dir() {
                     return Ok(None);
                 }
 
@@ -304,12 +305,13 @@ fn inner_main(
                 // Errors from `ignore` include the path, but those from `std` don't.
                 let with_path = |error| anyhow!("{}: {error}", display(location));
 
-                let contents = if location.metadata().map_err(with_path)?.is_file() {
-                    std::fs::read(location).map_err(with_path)?
-                } else {
-                    // Unsupported, because of the NUL, and different from any other.
-                    format!("\0{location:?}").into()
-                };
+                let contents =
+                    if metadata.is_file() || location.metadata().map_err(with_path)?.is_file() {
+                        std::fs::read(location).map_err(with_path)?
+                    } else {
+                        // Unsupported, because of the NUL, and different from any other.
+                        format!("\0{location:?}").into()
+                    };
 
                 Ok(Some((name, contents)))
             })
