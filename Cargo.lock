@@ -104,9 +104,9 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
 name = "fancy-regex"
-version = "0.19.2"
+version = "0.20.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d301f5bf187b3c295fce6468d3875037a0bccc5f6b151c63cac2f85babf21912"
+checksum = "0a2e16b9a584b602f1e0e5e22c30ca0906786088c27500653e432d086def8b53"
 dependencies = [
  "bit-set",
  "regex-automata",
@@ -178,8 +178,8 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "linguist"
-version = "0.1.17"
-source = "git+https://github.com/jesseschalken/linguist?rev=aba87d51016aa5041acceac6705b940ace6dfedf#aba87d51016aa5041acceac6705b940ace6dfedf"
+version = "0.1.19"
+source = "git+https://github.com/jesseschalken/linguist?rev=3c1033840452e60a5582fbead943a27456ee2eb6#3c1033840452e60a5582fbead943a27456ee2eb6"
 dependencies = [
  "fancy-regex",
  "linguist-types",
@@ -191,7 +191,7 @@ dependencies = [
 [[package]]
 name = "linguist-types"
 version = "0.1.3"
-source = "git+https://github.com/jesseschalken/linguist?rev=aba87d51016aa5041acceac6705b940ace6dfedf#aba87d51016aa5041acceac6705b940ace6dfedf"
+source = "git+https://github.com/jesseschalken/linguist?rev=3c1033840452e60a5582fbead943a27456ee2eb6#3c1033840452e60a5582fbead943a27456ee2eb6"
 dependencies = [
  "serde",
 ]
