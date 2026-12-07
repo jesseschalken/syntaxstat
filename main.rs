@@ -427,8 +427,8 @@ fn inner_main(
             .hidden(false)
             // Git's own directory is not part of the working tree.
             .filter_entry(|entry| entry.file_name() != ".git")
-            // The default is at most 12.
-            .threads(rayon::current_num_threads())
+            // The default is at most 12. Two sides share the threads.
+            .threads(rayon::current_num_threads().div_ceil(if new_path.is_some() { 2 } else { 1 }))
             .build_parallel()
             .run(|| {
                 Box::new(|entry| {
