@@ -413,16 +413,16 @@ fn inner_main(
     let names = paths.map(|path| path.rsplit(is_separator).next().unwrap());
     let any_dir = paths.iter().any(|path| Path::new(path).is_dir());
 
-    for (i, path) in paths.into_iter().enumerate() {
+    let (sender, receiver) = std::sync::mpsc::channel::<Result<_>>();
+    paths.into_par_iter().enumerate().for_each(|(i, path)| {
         // Git passes this for added and deleted files, and Git for Windows' shell can translate
         // it to the NUL device.
         if path == "/dev/null"
             || cfg!(windows) && path.trim_end_matches(':').eq_ignore_ascii_case("nul")
         {
-            continue;
+            return;
         }
 
-        let (sender, receiver) = std::sync::mpsc::channel::<Result<_>>();
         ignore::WalkBuilder::new(path)
             .hidden(false)
             // Git's own directory is not part of the working tree.
@@ -460,17 +460,18 @@ fn inner_main(
                             format!("\0{location:?}").into()
                         };
 
-                        Ok(Some((name, contents)))
+                        Ok(Some((i, name, contents)))
                     };
                     sender.send(read()).unwrap();
                     ignore::WalkState::Continue
                 })
             });
+    });
 
-        for file in receiver.try_iter() {
-            if let Some((name, contents)) = file? {
-                files.entry(name).or_default()[i] = Some(contents);
-            }
+    drop(sender);
+    for file in receiver {
+        if let Some((i, name, contents)) = file? {
+            files.entry(name).or_default()[i] = Some(contents);
         }
     }
 
