@@ -240,6 +240,17 @@ fn invalid_arguments_are_usage_errors() {
 }
 
 #[test]
+fn languages_are_listed() {
+    let output = inner_main(&["--languages"], &no_stdin, false).unwrap();
+    let languages: Vec<&str> = output.lines().collect();
+    assert_eq!(languages[..3], ["Ada", "Apex", "Assembly"]);
+    // Linguist knows Rust and COBOL but not Kconfig.
+    assert!(languages.contains(&"Rust") && languages.contains(&"Kconfig"));
+    assert!(!languages.contains(&"COBOL"));
+    assert!(inner_main(&["--languages", "a.py"], &no_stdin, false).is_err());
+}
+
+#[test]
 fn help_is_shown() {
     let error = inner_main(&["--help"], &no_stdin, false).unwrap_err();
     assert_eq!(
@@ -254,11 +265,12 @@ Arguments:
   [NEW_PATH]  File or directory to compare with PATH, as the new version
 
 Options:
-      --summary  List each file along with the total, even for single files
-      --oneline  Show only the total, even for directories
-      --net      Show the net change instead of separate additions and removals
-  -h, --help     Print help
-  -V, --version  Print version
+      --summary    List each file along with the total, even for single files
+      --oneline    Show only the total, even for directories
+      --net        Show the net change instead of separate additions and removals
+      --languages  List the supported languages
+  -h, --help       Print help
+  -V, --version    Print version
 "
     );
 }

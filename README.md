@@ -86,7 +86,7 @@ A moved file is shown as such without contributing to the count. Only unmodified
  src/util.rs     | moved to src/util/mod.rs
 ```
 
-Unsupported file types show `<unsupported>` and don't contribute to the count.
+Unsupported file types show `<unsupported>` and don't contribute to the count. Use `--languages` to list the supported languages.
 
 Use `--summary` to force the directory style of output, even when arguments are files.
 

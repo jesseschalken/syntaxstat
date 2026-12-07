@@ -32,6 +32,9 @@ struct Args {
     /// Show the net change instead of separate additions and removals
     #[arg(long)]
     net: bool,
+    /// List the supported languages
+    #[arg(long, exclusive = true)]
+    languages: bool,
     /// File or directory to count [default: stdin]
     path: Option<String>,
     /// File or directory to compare with PATH, as the new version
@@ -77,9 +80,103 @@ macro_rules! grammar {
         match $name {
             $($arms)*
             $(stringify!($language) => $grammar::LANGUAGE,)*
-            _ => continue,
+            _ => return None,
         }
     };
+}
+
+/// Languages that Linguist does not know.
+const OTHER_LANGUAGES: [&str; 3] = ["Device Tree", "Kconfig", "Newick"];
+
+/// Finds the grammar for a language. Some languages have several, chosen by the file's extension.
+fn grammar(language: &str, path: &str) -> Option<LanguageFn> {
+    Some(grammar!(
+        language,
+        {
+            "OCaml" if path.ends_with(".mli") => tree_sitter_ocaml::LANGUAGE_OCAML_INTERFACE,
+            "OCaml" => tree_sitter_ocaml::LANGUAGE_OCAML,
+            "PHP" => tree_sitter_php::LANGUAGE_PHP,
+            "XML" | "SVG" | "XSLT" | "XML Property List" => tree_sitter_xml::LANGUAGE_XML,
+            "F#" if path.ends_with(".fsi") => tree_sitter_fsharp::LANGUAGE_SIGNATURE,
+            "F#" => tree_sitter_fsharp::LANGUAGE_FSHARP,
+            "TypeScript" if !path.ends_with(".tsx") => tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
+            "TypeScript" | "TSX" => tree_sitter_typescript::LANGUAGE_TSX,
+            "Fortran Free Form" => tree_sitter_fortran::LANGUAGE,
+            "C#" => tree_sitter_c_sharp::LANGUAGE,
+            "C++" => tree_sitter_cpp::LANGUAGE,
+            "Cuda" | "HIP" => tree_sitter_cuda::LANGUAGE,
+            "HLSL" => tree_sitter_hlsl::LANGUAGE_HLSL,
+            "Objective-C" | "Objective-C++" => tree_sitter_objc::LANGUAGE,
+            "Protocol Buffer" => tree_sitter_proto::LANGUAGE,
+            "Apex" => tree_sitter_sfapex::apex::LANGUAGE,
+            "Assembly" | "Unix Assembly" | "Motorola 68K Assembly" => tree_sitter_asm::LANGUAGE,
+            "Common Lisp" => tree_sitter_commonlisp::LANGUAGE_COMMONLISP,
+            "Device Tree" => tree_sitter_devicetree::LANGUAGE,
+            "Ignore List" => konomanoasa_tree_sitter_gitignore::LANGUAGE,
+            "Emacs Lisp" => tree_sitter_elisp::LANGUAGE,
+            "JSON" | "JSON with Comments" | "Jupyter Notebook" | "OASv2-json" | "OASv3-json" => tree_sitter_json::LANGUAGE,
+            "YAML" | "OASv2-yaml" | "OASv3-yaml" => tree_sitter_yaml::LANGUAGE,
+            "Kotlin" | "Gradle Kotlin DSL" => tree_sitter_kotlin_ng::LANGUAGE,
+            "INI" | "EditorConfig" => tree_sitter_ini::LANGUAGE,
+            "Go Module" => tree_sitter_gomod_orchard::LANGUAGE,
+            "Go Checksums" => tree_sitter_gosum_orchard::LANGUAGE,
+            "Pip Requirements" => tree_sitter_requirements::LANGUAGE,
+            "fish" => unsafe { LanguageFn::from_raw(tree_sitter_fish) },
+        }
+        Shell tree_sitter_bash
+        Batchfile tree_sitter_batch
+        C tree_sitter_c
+        OpenCL tree_sitter_c
+        Clojure tree_sitter_clojure_orchard
+        CMake tree_sitter_cmake
+        CSS tree_sitter_css
+        Dart tree_sitter_dart
+        Diff tree_sitter_diff
+        Dockerfile tree_sitter_dockerfile_orchard
+        Go tree_sitter_go
+        Haskell tree_sitter_haskell
+        HCL tree_sitter_hcl
+        HTML tree_sitter_html
+        Java tree_sitter_java
+        JavaScript tree_sitter_javascript
+        Julia tree_sitter_julia
+        Lua tree_sitter_lua
+        Makefile tree_sitter_make
+        Markdown tree_sitter_md
+        MATLAB tree_sitter_matlab
+        PowerShell tree_sitter_powershell
+        Python tree_sitter_python
+        R tree_sitter_r
+        Ruby tree_sitter_ruby
+        Rust tree_sitter_rust
+        Scala tree_sitter_scala
+        Solidity tree_sitter_solidity
+        TOML tree_sitter_toml_ng
+        Zig tree_sitter_zig
+        Starlark tree_sitter_starlark
+        Swift tree_sitter_swift
+        Perl tree_sitter_perl
+        SQL tree_sitter_sequel
+        Elixir tree_sitter_elixir
+        Erlang tree_sitter_erlang
+        Nix tree_sitter_nix
+        Fortran tree_sitter_fortran
+        Ada tree_sitter_ada
+        Elm tree_sitter_elm
+        Gleam tree_sitter_gleam
+        TeX codebook_tree_sitter_latex
+        Newick tree_sitter_newick
+        Pascal tree_sitter_pascal
+        QML tree_sitter_qmljs
+        Racket tree_sitter_racket
+        Scheme tree_sitter_scheme
+        VHDL tree_sitter_vhdl
+        GDScript tree_sitter_gdscript
+        Kconfig tree_sitter_kconfig
+        LLVM tree_sitter_llvm
+        MLIR tree_sitter_mlir
+        reStructuredText tree_sitter_rst
+    ))
 }
 
 /// Splits source code into tokens: the pieces of text owned by each syntax node, in order,
@@ -257,9 +354,21 @@ fn inner_main(
         summary,
         oneline,
         net,
+        languages,
         path,
         new_path,
     } = Args::try_parse_from(args)?;
+
+    if languages {
+        let mut names: Vec<_> = linguist::definitions::LANGUAGES
+            .keys()
+            .map(String::as_str)
+            .chain(OTHER_LANGUAGES)
+            .filter(|name| grammar(name, "").is_some())
+            .collect();
+        names.sort_by_key(|name| name.to_lowercase());
+        return Ok(names.join("\n") + "\n");
+    }
 
     // The contents of each file before and after.
     let mut files: BTreeMap<std::path::PathBuf, [Option<Vec<u8>>; 2]> = BTreeMap::new();
@@ -383,7 +492,8 @@ fn inner_main(
 
             for i in [0, 1] {
                 if let Some(contents) = &contents[i] {
-                    let (Ok(source), false) = (str::from_utf8(contents), contents.contains(&0)) else {
+                    let (Ok(source), false) = (str::from_utf8(contents), contents.contains(&0))
+                    else {
                         return Ok((name, None));
                     };
 
@@ -395,7 +505,7 @@ fn inner_main(
                         sides[i].0.into()
                     };
 
-                    // Linguist does not know these languages.
+                    // Linguist does not know these files.
                     let language = match path.rsplit('.').next() {
                         Some("dts" | "dtsi" | "dtso" | "its") => Some("Device Tree"),
                         Some("nwk" | "nh" | "nhx") => Some("Newick"),
@@ -403,7 +513,9 @@ fn inner_main(
                         Some("arb") => Some("JSON"),
                         Some("fixed") => Some("Rust"), // Expected output of Clippy's fixes
                         // Configuration of LLVM's test runner
-                        Some("cfg") if path.ends_with("lit.cfg") || path.ends_with("lit.local.cfg") => {
+                        Some("cfg")
+                            if path.ends_with("lit.cfg") || path.ends_with("lit.local.cfg") =>
+                        {
                             Some("Python")
                         }
                         _ if Path::new(&*path)
@@ -417,9 +529,9 @@ fn inner_main(
                                 // Very long lines can exceed the backtracking limit of
                                 // Linguist's regexes. Only the message tells this apart from
                                 // an invalid regex.
-                                linguist::LinguistError::InvalidRegex { error: message, .. }
-                                    if message.contains("backtracking count exceeded") =>
-                                {
+                                linguist::LinguistError::InvalidRegex {
+                                    error: message, ..
+                                } if message.contains("backtracking count exceeded") => {
                                     let start = &source[..source.floor_char_boundary(1000)];
                                     linguist::detect_language(&*path, Some(start))
                                 }
@@ -435,95 +547,7 @@ fn inner_main(
                             }),
                     };
 
-                    if let Some(language) = language {
-                        languages[i] = Some(grammar!(
-                            language,
-                            {
-                                "OCaml" if path.ends_with(".mli") => tree_sitter_ocaml::LANGUAGE_OCAML_INTERFACE,
-                                "OCaml" => tree_sitter_ocaml::LANGUAGE_OCAML,
-                                "PHP" => tree_sitter_php::LANGUAGE_PHP,
-                                "XML" | "SVG" | "XSLT" | "XML Property List" => tree_sitter_xml::LANGUAGE_XML,
-                                "F#" if path.ends_with(".fsi") => tree_sitter_fsharp::LANGUAGE_SIGNATURE,
-                                "F#" => tree_sitter_fsharp::LANGUAGE_FSHARP,
-                                "TypeScript" if !path.ends_with(".tsx") => tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
-                                "TypeScript" | "TSX" => tree_sitter_typescript::LANGUAGE_TSX,
-                                "Fortran Free Form" => tree_sitter_fortran::LANGUAGE,
-                                "C#" => tree_sitter_c_sharp::LANGUAGE,
-                                "C++" => tree_sitter_cpp::LANGUAGE,
-                                "Cuda" | "HIP" => tree_sitter_cuda::LANGUAGE,
-                                "HLSL" => tree_sitter_hlsl::LANGUAGE_HLSL,
-                                "Objective-C" | "Objective-C++" => tree_sitter_objc::LANGUAGE,
-                                "Protocol Buffer" => tree_sitter_proto::LANGUAGE,
-                                "Apex" => tree_sitter_sfapex::apex::LANGUAGE,
-                                "Assembly" | "Unix Assembly" | "Motorola 68K Assembly" => tree_sitter_asm::LANGUAGE,
-                                "Common Lisp" => tree_sitter_commonlisp::LANGUAGE_COMMONLISP,
-                                "Device Tree" => tree_sitter_devicetree::LANGUAGE,
-                                "Ignore List" => konomanoasa_tree_sitter_gitignore::LANGUAGE,
-                                "Emacs Lisp" => tree_sitter_elisp::LANGUAGE,
-                                "JSON" | "JSON with Comments" | "Jupyter Notebook" | "OASv2-json" | "OASv3-json" => tree_sitter_json::LANGUAGE,
-                                "YAML" | "OASv2-yaml" | "OASv3-yaml" => tree_sitter_yaml::LANGUAGE,
-                                "Kotlin" | "Gradle Kotlin DSL" => tree_sitter_kotlin_ng::LANGUAGE,
-                                "INI" | "EditorConfig" => tree_sitter_ini::LANGUAGE,
-                                "Go Module" => tree_sitter_gomod_orchard::LANGUAGE,
-                                "Go Checksums" => tree_sitter_gosum_orchard::LANGUAGE,
-                                "Pip Requirements" => tree_sitter_requirements::LANGUAGE,
-                                "fish" => unsafe { LanguageFn::from_raw(tree_sitter_fish) },
-                            }
-                            Shell tree_sitter_bash
-                            Batchfile tree_sitter_batch
-                            C tree_sitter_c
-                            OpenCL tree_sitter_c
-                            Clojure tree_sitter_clojure_orchard
-                            CMake tree_sitter_cmake
-                            CSS tree_sitter_css
-                            Dart tree_sitter_dart
-                            Diff tree_sitter_diff
-                            Dockerfile tree_sitter_dockerfile_orchard
-                            Go tree_sitter_go
-                            Haskell tree_sitter_haskell
-                            HCL tree_sitter_hcl
-                            HTML tree_sitter_html
-                            Java tree_sitter_java
-                            JavaScript tree_sitter_javascript
-                            Julia tree_sitter_julia
-                            Lua tree_sitter_lua
-                            Makefile tree_sitter_make
-                            Markdown tree_sitter_md
-                            MATLAB tree_sitter_matlab
-                            PowerShell tree_sitter_powershell
-                            Python tree_sitter_python
-                            R tree_sitter_r
-                            Ruby tree_sitter_ruby
-                            Rust tree_sitter_rust
-                            Scala tree_sitter_scala
-                            Solidity tree_sitter_solidity
-                            TOML tree_sitter_toml_ng
-                            Zig tree_sitter_zig
-                            Starlark tree_sitter_starlark
-                            Swift tree_sitter_swift
-                            Perl tree_sitter_perl
-                            SQL tree_sitter_sequel
-                            Elixir tree_sitter_elixir
-                            Erlang tree_sitter_erlang
-                            Nix tree_sitter_nix
-                            Fortran tree_sitter_fortran
-                            Ada tree_sitter_ada
-                            Elm tree_sitter_elm
-                            Gleam tree_sitter_gleam
-                            TeX codebook_tree_sitter_latex
-                            Newick tree_sitter_newick
-                            Pascal tree_sitter_pascal
-                            QML tree_sitter_qmljs
-                            Racket tree_sitter_racket
-                            Scheme tree_sitter_scheme
-                            VHDL tree_sitter_vhdl
-                            GDScript tree_sitter_gdscript
-                            Kconfig tree_sitter_kconfig
-                            LLVM tree_sitter_llvm
-                            MLIR tree_sitter_mlir
-                            reStructuredText tree_sitter_rst
-                        ));
-                    }
+                    languages[i] = language.and_then(|language| grammar(language, &path));
                 }
             }
 
