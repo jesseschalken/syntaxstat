@@ -353,17 +353,19 @@ fn display(path: &Path) -> String {
 }
 
 /// Lists a directory and everything in it that Git does not ignore, or a single file.
-fn walk(path: &str) -> Result<Vec<(PathBuf, FileType)>> {
+/// Uses all cores divided by `denominator`, for running several at once.
+fn walk(path: &str, denominator: usize) -> Result<Vec<(FileType, PathBuf)>> {
     let (sender, receiver) = std::sync::mpsc::channel();
     ignore::WalkBuilder::new(path)
         .hidden(false)
         // Git's own directory is not part of the working tree.
         .filter_entry(|entry| entry.file_name() != ".git")
+        .threads(rayon::current_num_threads().div_ceil(denominator))
         .build_parallel()
         .run(|| {
             Box::new(|entry| {
                 sender
-                    .send(entry.map(|entry| (entry.path().into(), entry.file_type().unwrap())))
+                    .send(entry.map(|entry| (entry.file_type().unwrap(), entry.into_path())))
                     .unwrap();
                 ignore::WalkState::Continue
             })
@@ -437,18 +439,18 @@ fn inner_main(
     let names = paths.map(|path| path.rsplit(is_separator).next().unwrap());
     let any_dir = paths.iter().any(|path| Path::new(path).is_dir());
 
-    for (i, path) in paths.into_iter().enumerate() {
+    let sides = paths.into_par_iter().enumerate().map(|(i, path)| {
         // Git passes this for added and deleted files, and Git for Windows' shell can translate
         // it to the NUL device.
         if path == "/dev/null"
             || cfg!(windows) && path.trim_end_matches(':').eq_ignore_ascii_case("nul")
         {
-            continue;
+            return Ok(vec![]);
         }
 
-        let side = walk(path)?
+        walk(path, 1 + new_path.is_some() as usize)?
             .par_iter()
-            .map(|(location, file_type)| {
+            .map(|(file_type, location)| {
                 if file_type.is_dir() {
                     return Ok(None);
                 }
@@ -473,8 +475,14 @@ fn inner_main(
 
                 Ok(Some((name, contents)))
             })
-            .collect::<Result<Vec<_>>>()?;
+            .collect()
+    });
 
+    for (i, side) in sides
+        .collect::<Result<Vec<Vec<_>>>>()?
+        .into_iter()
+        .enumerate()
+    {
         for (name, contents) in side.into_iter().flatten() {
             files.entry(name).or_default()[i] = Some(contents);
         }
