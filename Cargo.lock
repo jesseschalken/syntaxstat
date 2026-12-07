@@ -554,6 +554,7 @@ dependencies = [
  "tree-sitter-cuda",
  "tree-sitter-dart",
  "tree-sitter-devicetree",
+ "tree-sitter-diff",
  "tree-sitter-dockerfile-orchard",
  "tree-sitter-elisp",
  "tree-sitter-elixir",
@@ -765,6 +766,16 @@ name = "tree-sitter-devicetree"
 version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6264316c288e1d4fed3002fb6c2d7a8e90d65d519e2ecf64a60c5abd0ee35481"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-diff"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dfe1e5ca280a65dfe5ba4205c1bcc84edf486464fed315db53dee6da9a335889"
 dependencies = [
  "cc",
  "tree-sitter-language",

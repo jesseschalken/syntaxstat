@@ -401,6 +401,11 @@ fn inner_main(
                         Some("nwk" | "nh" | "nhx") => Some("Newick"),
                         Some("ilproj") => Some("XML"),
                         Some("arb") => Some("JSON"),
+                        Some("fixed") => Some("Rust"), // Expected output of Clippy's fixes
+                        // Configuration of LLVM's test runner
+                        Some("cfg") if path.ends_with("lit.cfg") || path.ends_with("lit.local.cfg") => {
+                            Some("Python")
+                        }
                         _ if Path::new(&*path)
                             .file_prefix()
                             .is_some_and(|name| name == "Kconfig") =>
@@ -447,7 +452,7 @@ fn inner_main(
                                 "C++" => tree_sitter_cpp::LANGUAGE,
                                 "Cuda" | "HIP" => tree_sitter_cuda::LANGUAGE,
                                 "HLSL" => tree_sitter_hlsl::LANGUAGE_HLSL,
-                                "Objective-C" => tree_sitter_objc::LANGUAGE,
+                                "Objective-C" | "Objective-C++" => tree_sitter_objc::LANGUAGE,
                                 "Protocol Buffer" => tree_sitter_proto::LANGUAGE,
                                 "Apex" => tree_sitter_sfapex::apex::LANGUAGE,
                                 "Assembly" | "Unix Assembly" | "Motorola 68K Assembly" => tree_sitter_asm::LANGUAGE,
@@ -467,10 +472,12 @@ fn inner_main(
                             Shell tree_sitter_bash
                             Batchfile tree_sitter_batch
                             C tree_sitter_c
+                            OpenCL tree_sitter_c
                             Clojure tree_sitter_clojure_orchard
                             CMake tree_sitter_cmake
                             CSS tree_sitter_css
                             Dart tree_sitter_dart
+                            Diff tree_sitter_diff
                             Dockerfile tree_sitter_dockerfile_orchard
                             Go tree_sitter_go
                             Haskell tree_sitter_haskell

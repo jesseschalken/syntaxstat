@@ -585,6 +585,22 @@ fn every_language_is_counted() {
         ("go.mod", "module a.b/c // d\n\ngo 1.22\n", 4),
         ("go.sum", "a.b/c v1.0.0 h1:a=\n", 10),
         ("requirements.txt", "a>=2.0 # b\n", 3),
+        (
+            "a.diff",
+            "--- a\n+++ b\n@@ -1,2 +1,2 @@\n a b\n-c d\n+e f\n",
+            13,
+        ),
+        (
+            "a.patch",
+            "--- a\n+++ b\n@@ -1,2 +1,2 @@\n a b\n-c d\n+e f\n",
+            13,
+        ),
+        ("a.mm", "#import <A.h>\n@interface A\n@end\n", 5),
+        ("a.cl", "// a\nkernel void f() {}\n", 7),
+        ("b.cl", "kernel void f() {}\n", 7),
+        ("a.fixed", "fn f() {}\n", 6),
+        ("lit.cfg", "x = 1\n", 3),
+        ("lit.local.cfg", "x = 1\n", 3),
     ];
     let failures: Vec<String> = files
         .iter()
