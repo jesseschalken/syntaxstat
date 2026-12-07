@@ -163,17 +163,19 @@ def measure(paths: list[str], runs: int, timeout: float) -> Result | str:
 def clone(name: str, directory: Path) -> str | None:
     """Clones a repository unless it is already there, and returns an error message if it fails."""
     target = directory / name
-    if target.exists():
+    # This file exists until the clone is finished, so that an interrupted one is not reused. Windows
+    # can't rename a directory while another program, such as a virus scanner, is reading its files.
+    incomplete = directory / f"{name}.incomplete"
+    if target.exists() and not incomplete.exists():
         return None
-    # Only a finished clone gets the final name, so that an interrupted one is not reused.
-    partial = directory / f"{name}.partial"
-    shutil.rmtree(partial, onexc=make_writable)
+    incomplete.touch()
+    shutil.rmtree(target, onexc=make_writable)
     print(f"Cloning {REPOS[name]}...", flush=True)
     options = ["core.longpaths=true", "core.autocrlf=false", "core.symlinks=false"]
     result = subprocess.run(
         ["git", "clone", "--quiet", f"--depth={DEPTH}", "--single-branch"]
         + [f"--config={option}" for option in options]
-        + [f"https://github.com/{REPOS[name]}.git", partial],
+        + [f"https://github.com/{REPOS[name]}.git", target],
         check=False,
         stderr=subprocess.PIPE,
         text=True,
@@ -181,7 +183,7 @@ def clone(name: str, directory: Path) -> str | None:
     )
     if result.returncode != 0:
         return result.stderr.strip() or "git clone failed"
-    partial.rename(target)
+    incomplete.unlink()
     return None
 
 
