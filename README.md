@@ -42,9 +42,11 @@ $ syntaxstat foo.py
 Or from stdin:
 
 ```
-$ syntaxstat < foo.py
+$ syntaxstat --filename foo.py < foo.py
 834
 ```
+
+The language is detected from the file name as well as the contents. Use `--filename` to give a name where there isn't one, as with stdin, or to override it.
 
 Pass a directory to get a size for the whole tree along with the total.
 
@@ -86,7 +88,7 @@ A moved file is shown as such without contributing to the count. Only unmodified
  src/util.rs     | moved to src/util/mod.rs
 ```
 
-Unsupported file types show `<unsupported>` and don't contribute to the count. Use `--languages` to list the supported languages.
+Unsupported file types show `<unsupported>` and don't contribute to the count. Use `--list-languages` to list the supported languages.
 
 Use `--summary` to force the directory style of output, even when arguments are files.
 

@@ -242,8 +242,48 @@ fn invalid_arguments_are_usage_errors() {
 }
 
 #[test]
+fn the_name_for_language_detection_can_be_given() {
+    let stdin = || Ok("x = 1 # a\n".into());
+    let count = |args: &[&str]| inner_main(args, &stdin).unwrap();
+    assert_eq!(count(&["--filename", "a.py"]), "3\n");
+    assert_eq!(
+        count(&["--filename", "a.py", "--summary"]),
+        " - | 3\n 1 file, 3 tokens total\n"
+    );
+
+    let dir = TempDir::new(&[("a", "x\n"), ("b.json", "x = 1\n")]);
+    let (a, b) = (dir.path("a"), dir.path("b.json"));
+    assert_eq!(run(&[&a]), "<unsupported>\n");
+    assert_eq!(run(&["--filename=c.py", &a]), "1\n");
+    assert_eq!(run(&["--filename=c.py", &a, &b]), "+2\n");
+    assert_eq!(
+        run(&["--filename=c.py", &dir.path("")]),
+        " a      | 1\n b.json | 3\n 2 files, 4 tokens total\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn pipes_are_only_read_if_named() {
+    let dir = TempDir::new(&[("a/b.py", "x\n")]);
+    let pipe = dir.path("a/pipe.py");
+    let status = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(status.unwrap().success());
+    assert_eq!(
+        run(&[&dir.path("a")]),
+        " b.py    | 1\n pipe.py | <unsupported>\n 2 files, 1 tokens total\n"
+    );
+    let writer = std::thread::spawn({
+        let pipe = pipe.clone();
+        move || fs::write(pipe, "x = 1\n").unwrap()
+    });
+    assert_eq!(run(&[&pipe]), "3\n");
+    writer.join().unwrap();
+}
+
+#[test]
 fn languages_are_listed() {
-    let output = inner_main(&["--languages"], &no_stdin).unwrap();
+    let output = inner_main(&["--list-languages"], &no_stdin).unwrap();
     let languages: Vec<&str> = output.lines().collect();
     assert_eq!(languages[..3], ["Ada", "Apex", "Assembly"]);
     // Linguist knows Rust and COBOL but not Flow and Kconfig.
@@ -251,7 +291,7 @@ fn languages_are_listed() {
         assert!(languages.contains(&language));
     }
     assert!(!languages.contains(&"COBOL"));
-    assert!(inner_main(&["--languages", "a.py"], &no_stdin).is_err());
+    assert!(inner_main(&["--list-languages", "a.py"], &no_stdin).is_err());
 }
 
 #[test]
@@ -269,12 +309,13 @@ Arguments:
   [NEW_PATH]  File or directory to compare with PATH, as the new version
 
 Options:
-      --summary    List each file along with the total, even for single files
-      --oneline    Show only the total, even for directories
-      --net        Show the net change instead of separate additions and removals
-      --languages  List the supported languages
-  -h, --help       Print help
-  -V, --version    Print version
+      --summary          List each file along with the total, even for single files
+      --oneline          Show only the total, even for directories
+      --net              Show the net change instead of separate additions and removals
+      --filename <NAME>  Detect the language as if every file had this name, such as for stdin
+      --list-languages   List the supported languages
+  -h, --help             Print help
+  -V, --version          Print version
 "
     );
 }

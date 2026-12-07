@@ -30,9 +30,12 @@ struct Args {
     /// Show the net change instead of separate additions and removals
     #[arg(long)]
     net: bool,
+    /// Detect the language as if every file had this name, such as for stdin
+    #[arg(long, value_name = "NAME")]
+    filename: Option<String>,
     /// List the supported languages
     #[arg(long, exclusive = true)]
-    languages: bool,
+    list_languages: bool,
     /// File or directory to count [default: stdin]
     path: Option<String>,
     /// File or directory to compare with PATH, as the new version
@@ -412,12 +415,13 @@ fn inner_main(
         summary,
         oneline,
         net,
-        languages,
+        filename,
+        list_languages,
         path,
         new_path,
     } = Args::try_parse_from(args)?;
 
-    if languages {
+    if list_languages {
         let mut names = LANGUAGES.to_vec();
         names.sort_by_key(|name| name.to_lowercase());
         return Ok(names.join("\n") + "\n");
@@ -468,13 +472,18 @@ fn inner_main(
                 // Errors from `walk` include the path, but those from `std` don't.
                 let with_path = |error| anyhow::anyhow!("{}: {error}", display(location));
 
-                let contents =
-                    if file_type.is_file() || location.metadata().map_err(with_path)?.is_file() {
-                        std::fs::read(location).map_err(with_path)?
-                    } else {
-                        // Unsupported, because of the NUL, and different from any other.
-                        format!("\0{location:?}").into()
-                    };
+                // Read anything that was asked for by name. In a directory, read only files and links
+                // to them, which `git difftool -d` uses. Others can fail, such as links to
+                // directories, or wait forever, such as pipes.
+                let contents = if !any_dir
+                    || file_type.is_file()
+                    || location.metadata().map_err(with_path)?.is_file()
+                {
+                    std::fs::read(location).map_err(with_path)?
+                } else {
+                    // Unsupported, because of the NUL, and different from any other.
+                    format!("\0{location:?}").into()
+                };
 
                 Ok(Some((name, contents)))
             })
@@ -533,7 +542,9 @@ fn inner_main(
 
                     sources[i] = source;
 
-                    let path = if any_dir {
+                    let path = if let Some(filename) = &filename {
+                        filename.into()
+                    } else if any_dir {
                         name.to_string_lossy()
                     } else {
                         names[i].into()
