@@ -592,6 +592,7 @@ fn every_language_is_counted() {
         ("a.arb", "[1]\n", 3),
         ("a.gradle.kts", "val x = 1\n", 4),
         ("a.ll", "@a = global i32 1 ; b\n", 5),
+        ("a.fir", "func.func @f() {\n  return // a\n}\n", 8),
         ("a.mlir", "func.func @f() {\n  return // a\n}\n", 8),
         ("Kconfig", "# a\ncomment \"b c\"\n", 4),
         ("Kconfig.debug", "config A\n\tbool \"b\"\n", 6),

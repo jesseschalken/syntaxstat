@@ -513,6 +513,7 @@ fn inner_main(
                         Some("ilproj") => Some("XML"),
                         Some("arb") => Some("JSON"),
                         Some("frag") => Some("GLSL"),
+                        Some("fir") => Some("MLIR"), // Fortran IR, from LLVM's Flang
                         // TableGen, which Linguist takes for C++ if it has a comment for Emacs
                         Some("td") => None,
                         // From the Rust compiler, unlike LLVM's, which is YAML
