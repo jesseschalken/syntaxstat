@@ -3,20 +3,14 @@ mod tests;
 
 use std::{
     collections::BTreeMap,
-    io::{self, IsTerminal, Write},
-    path::Path,
+    io::{self, Write},
+    path::{MAIN_SEPARATOR, Path, is_separator},
 };
 
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use clap::Parser;
 use rayon::prelude::*;
-use tree_sitter_fish as _;
-use tree_sitter_language::LanguageFn;
-
-// The crate for Fish has no `LANGUAGE` constant like the others do.
-unsafe extern "C" {
-    fn tree_sitter_fish() -> *const ();
-}
+use tree_sitter::Language;
 
 /// Counts syntax tokens excluding comments, or the tokens added and removed between two files or
 /// directories.
@@ -73,129 +67,176 @@ const DEFAULT_LANGUAGES: &[&str] = &[
     "Starlark",           // .star, over STAR
 ];
 
-/// Matches the name of a language to its grammar. The first arms are written out in full, and
-/// the rest are for languages whose name is a single word and whose crate has one grammar.
-macro_rules! grammar {
-    ($name:expr, { $($arms:tt)* } $($language:ident $grammar:ident)*) => {
-        match $name {
-            $($arms)*
-            $(stringify!($language) => $grammar::LANGUAGE,)*
-            _ => return None,
+/// Defines the supported languages and their grammars. The last ones are those whose name is a
+/// single word and whose crate has one grammar.
+macro_rules! languages {
+    (
+        $($($name:literal)|+ $($grammar:ident)::+)*
+        $($word:ident $crate_name:ident)*
+    ) => {
+        const LANGUAGES: &[&str] = &["fish", $($($name,)+)* $(stringify!($word),)*];
+
+        fn grammar(language: &str) -> Option<Language> {
+            Some(match language {
+                // These are not listed because they are only kinds of file, not languages.
+                "OCaml Interface" => tree_sitter_ocaml::LANGUAGE_OCAML_INTERFACE,
+                "F# Signature" => tree_sitter_fsharp::LANGUAGE_SIGNATURE,
+                // This crate has no constant like the others do, only a function that returns a
+                // `Language`.
+                "fish" => return Some(tree_sitter_fish::language()),
+                $($($name)|+ => $($grammar)::+,)*
+                $(stringify!($word) => $crate_name::LANGUAGE,)*
+                _ => return None,
+            }.into())
         }
     };
 }
 
-/// Languages that Linguist does not know.
-const OTHER_LANGUAGES: &[&str] = &["Device Tree", "Flow", "Kconfig", "Newick"];
+languages! {
+    "OCaml" tree_sitter_ocaml::LANGUAGE_OCAML
+    "PHP" tree_sitter_php::LANGUAGE_PHP
+    "XML" | "SVG" | "XSLT" | "XML Property List" tree_sitter_xml::LANGUAGE_XML
+    "F#" tree_sitter_fsharp::LANGUAGE_FSHARP
+    "TypeScript" tree_sitter_typescript::LANGUAGE_TYPESCRIPT
+    "TSX" tree_sitter_typescript::LANGUAGE_TSX
+    "Fortran Free Form" tree_sitter_fortran::LANGUAGE
+    "C#" tree_sitter_c_sharp::LANGUAGE
+    "C++" tree_sitter_cpp::LANGUAGE
+    "GLSL" tree_sitter_glsl::LANGUAGE_GLSL
+    "HLSL" tree_sitter_hlsl::LANGUAGE_HLSL
+    "Objective-C" | "Objective-C++" tree_sitter_objc::LANGUAGE
+    "Protocol Buffer" tree_sitter_proto::LANGUAGE
+    "Apex" tree_sitter_sfapex::apex::LANGUAGE
+    "Unix Assembly" | "Motorola 68K Assembly" tree_sitter_asm::LANGUAGE
+    "Common Lisp" tree_sitter_commonlisp::LANGUAGE_COMMONLISP
+    "Device Tree" tree_sitter_devicetree::LANGUAGE
+    "Ignore List" konomanoasa_tree_sitter_gitignore::LANGUAGE
+    "Emacs Lisp" tree_sitter_elisp::LANGUAGE
+    "JSON with Comments" | "Jupyter Notebook" | "OASv2-json" | "OASv3-json" tree_sitter_json::LANGUAGE
+    "OASv2-yaml" | "OASv3-yaml" tree_sitter_yaml::LANGUAGE
+    "Gradle Kotlin DSL" tree_sitter_kotlin_ng::LANGUAGE
+    "Go Module" tree_sitter_gomod_orchard::LANGUAGE
+    "Go Checksums" tree_sitter_gosum_orchard::LANGUAGE
+    "Pip Requirements" tree_sitter_requirements::LANGUAGE
 
-/// Finds the grammar for a language. Some languages have several, chosen by the file's extension.
-fn grammar(language: &str, path: &str) -> Option<LanguageFn> {
-    Some(grammar!(
-        language,
-        {
-            "OCaml" if path.ends_with(".mli") => tree_sitter_ocaml::LANGUAGE_OCAML_INTERFACE,
-            "OCaml" => tree_sitter_ocaml::LANGUAGE_OCAML,
-            "PHP" => tree_sitter_php::LANGUAGE_PHP,
-            "XML" | "SVG" | "XSLT" | "XML Property List" => tree_sitter_xml::LANGUAGE_XML,
-            "F#" if path.ends_with(".fsi") => tree_sitter_fsharp::LANGUAGE_SIGNATURE,
-            "F#" => tree_sitter_fsharp::LANGUAGE_FSHARP,
-            "TypeScript" if !path.ends_with(".tsx") => tree_sitter_typescript::LANGUAGE_TYPESCRIPT,
-            "TypeScript" | "TSX" => tree_sitter_typescript::LANGUAGE_TSX,
-            "Fortran Free Form" => tree_sitter_fortran::LANGUAGE,
-            "C#" => tree_sitter_c_sharp::LANGUAGE,
-            "C++" => tree_sitter_cpp::LANGUAGE,
-            "Cuda" | "HIP" => tree_sitter_cuda::LANGUAGE,
-            "JavaScript" | "Flow" => tree_sitter_flow::LANGUAGE,
-            "GLSL" => tree_sitter_glsl::LANGUAGE_GLSL,
-            "HLSL" => tree_sitter_hlsl::LANGUAGE_HLSL,
-            "Objective-C" | "Objective-C++" => tree_sitter_objc::LANGUAGE,
-            "Protocol Buffer" => tree_sitter_proto::LANGUAGE,
-            "Apex" => tree_sitter_sfapex::apex::LANGUAGE,
-            "Assembly" | "Unix Assembly" | "Motorola 68K Assembly" => tree_sitter_asm::LANGUAGE,
-            "Common Lisp" => tree_sitter_commonlisp::LANGUAGE_COMMONLISP,
-            "Device Tree" => tree_sitter_devicetree::LANGUAGE,
-            "Ignore List" => konomanoasa_tree_sitter_gitignore::LANGUAGE,
-            "Emacs Lisp" => tree_sitter_elisp::LANGUAGE,
-            "JSON" | "JSON with Comments" | "Jupyter Notebook" | "OASv2-json" | "OASv3-json" => tree_sitter_json::LANGUAGE,
-            "YAML" | "OASv2-yaml" | "OASv3-yaml" => tree_sitter_yaml::LANGUAGE,
-            "Kotlin" | "Gradle Kotlin DSL" => tree_sitter_kotlin_ng::LANGUAGE,
-            "INI" | "EditorConfig" => tree_sitter_ini::LANGUAGE,
-            "Go Module" => tree_sitter_gomod_orchard::LANGUAGE,
-            "Go Checksums" => tree_sitter_gosum_orchard::LANGUAGE,
-            "Pip Requirements" => tree_sitter_requirements::LANGUAGE,
-            "fish" => unsafe { LanguageFn::from_raw(tree_sitter_fish) },
-        }
-        Shell tree_sitter_bash
-        Batchfile tree_sitter_batch
-        C tree_sitter_c
-        OpenCL tree_sitter_c
-        Clojure tree_sitter_clojure_orchard
-        CMake tree_sitter_cmake
-        CSS tree_sitter_css
-        Dart tree_sitter_dart
-        Diff tree_sitter_diff
-        Dockerfile tree_sitter_dockerfile_orchard
-        Go tree_sitter_go
-        Haskell tree_sitter_haskell
-        HCL tree_sitter_hcl
-        HTML tree_sitter_html
-        Java tree_sitter_java
-        Julia tree_sitter_julia
-        Lua tree_sitter_lua
-        Makefile tree_sitter_make
-        Markdown tree_sitter_md
-        MATLAB tree_sitter_matlab
-        PowerShell tree_sitter_powershell
-        Python tree_sitter_python
-        R tree_sitter_r
-        Ruby tree_sitter_ruby
-        Rust tree_sitter_rust
-        Scala tree_sitter_scala
-        Solidity tree_sitter_solidity
-        TOML tree_sitter_toml_ng
-        Zig tree_sitter_zig
-        Starlark tree_sitter_starlark
-        Swift tree_sitter_swift
-        Perl tree_sitter_perl
-        SQL tree_sitter_sequel
-        Elixir tree_sitter_elixir
-        Erlang tree_sitter_erlang
-        Nix tree_sitter_nix
-        Fortran tree_sitter_fortran
-        Ada tree_sitter_ada
-        Elm tree_sitter_elm
-        Gleam tree_sitter_gleam
-        TeX codebook_tree_sitter_latex
-        Newick tree_sitter_newick
-        Pascal tree_sitter_pascal
-        QML tree_sitter_qmljs
-        Racket tree_sitter_racket
-        Scheme tree_sitter_scheme
-        VHDL tree_sitter_vhdl
-        GDScript tree_sitter_gdscript
-        Kconfig tree_sitter_kconfig
-        LLVM tree_sitter_llvm
-        MLIR tree_sitter_mlir
-        reStructuredText tree_sitter_rst
-    ))
+    Ada tree_sitter_ada
+    Assembly tree_sitter_asm
+    Batchfile tree_sitter_batch
+    C tree_sitter_c
+    Clojure tree_sitter_clojure_orchard
+    CMake tree_sitter_cmake
+    CSS tree_sitter_css
+    Cuda tree_sitter_cuda
+    Dart tree_sitter_dart
+    Diff tree_sitter_diff
+    Dockerfile tree_sitter_dockerfile_orchard
+    EditorConfig tree_sitter_ini
+    Elixir tree_sitter_elixir
+    Elm tree_sitter_elm
+    Erlang tree_sitter_erlang
+    Flow tree_sitter_flow
+    Fortran tree_sitter_fortran
+    GDScript tree_sitter_gdscript
+    Gleam tree_sitter_gleam
+    Go tree_sitter_go
+    Haskell tree_sitter_haskell
+    HCL tree_sitter_hcl
+    HIP tree_sitter_cuda
+    HTML tree_sitter_html
+    INI tree_sitter_ini
+    Java tree_sitter_java
+    JavaScript tree_sitter_flow
+    JSON tree_sitter_json
+    Julia tree_sitter_julia
+    Kconfig tree_sitter_kconfig
+    Kotlin tree_sitter_kotlin_ng
+    LLVM tree_sitter_llvm
+    Lua tree_sitter_lua
+    Makefile tree_sitter_make
+    Markdown tree_sitter_md
+    MATLAB tree_sitter_matlab
+    MLIR tree_sitter_mlir
+    Newick tree_sitter_newick
+    Nix tree_sitter_nix
+    OpenCL tree_sitter_c
+    Pascal tree_sitter_pascal
+    Perl tree_sitter_perl
+    PowerShell tree_sitter_powershell
+    Python tree_sitter_python
+    QML tree_sitter_qmljs
+    R tree_sitter_r
+    Racket tree_sitter_racket
+    reStructuredText tree_sitter_rst
+    Ruby tree_sitter_ruby
+    Rust tree_sitter_rust
+    Scala tree_sitter_scala
+    Scheme tree_sitter_scheme
+    Shell tree_sitter_bash
+    Solidity tree_sitter_solidity
+    SQL tree_sitter_sequel
+    Starlark tree_sitter_starlark
+    Swift tree_sitter_swift
+    TeX codebook_tree_sitter_latex
+    TOML tree_sitter_toml_ng
+    VHDL tree_sitter_vhdl
+    YAML tree_sitter_yaml
+    Zig tree_sitter_zig
+}
+
+/// Finds the language of a file, which is not necessarily a supported one.
+fn detect_language(path: &str, source: &str) -> Result<&'static str> {
+    Ok(match path.rsplit('.').next().unwrap() {
+        "mli" => "OCaml Interface",
+        "fsi" => "F# Signature",
+        "tsx" => "TSX", // Even if it has a modeline for TypeScript
+        // Linguist does not know these files.
+        "dts" | "dtsi" | "dtso" | "its" => "Device Tree",
+        "nwk" | "nh" | "nhx" => "Newick",
+        "ilproj" => "XML",
+        "arb" => "JSON",
+        "frag" => "GLSL",
+        "fir" => "MLIR",    // Fortran IR, from LLVM's Flang
+        "fixed" => "Rust",  // Expected output of Clippy's fixes
+        "td" => "TableGen", // Linguist takes it for C++ if it has a comment for Emacs
+        // From the Rust compiler, unlike LLVM's, which is YAML
+        "mir" if source.starts_with("//") => "Rust MIR",
+        _ if path.ends_with(".js.flow") => "Flow",
+        // Configuration of LLVM's test runner
+        _ if path.ends_with("lit.cfg") || path.ends_with("lit.local.cfg") => "Python",
+        _ if Path::new(path).file_prefix() == Some("Kconfig".as_ref()) => "Kconfig",
+        _ => linguist::detect_language(path, Some(source))
+            // Very long lines can exceed the backtracking limit of Linguist's regexes.
+            .or_else(|_| {
+                linguist::detect_language(path, Some(&source[..source.floor_char_boundary(1000)]))
+            })?
+            .iter()
+            .map(|language| language.name)
+            .min_by_key(|name| {
+                DEFAULT_LANGUAGES
+                    .iter()
+                    .position(|default| default == name)
+                    .unwrap_or(usize::MAX)
+            })
+            .unwrap_or_default(),
+    })
 }
 
 /// Splits source code into tokens: the pieces of text owned by each syntax node, in order,
 /// leaving out comments. A leaf owns all of its text. Any other node owns the text between its
 /// children. That is trimmed, and dropped if it is only whitespace, unless it is literal text.
-fn slices(source: &str, language: tree_sitter::Language) -> Vec<&str> {
+fn slices<'a>(source: &'a str, language: &Language) -> Vec<&'a str> {
     let mut parser = tree_sitter::Parser::new();
-    parser.set_language(&language).unwrap();
+    parser.set_language(language).unwrap();
     let tree = parser.parse(source, None).unwrap();
 
-    let root = tree.root_node().kind();
+    let root = tree.root_node();
     let mut slices = vec![];
     // This is after any byte order mark.
-    let mut position = tree.root_node().start_byte();
+    let mut position = root.start_byte();
     // Where the next piece of text ends, whether to keep its whitespace, and the node that
     // starts there with the kind of its parent, if it is not the end of a node. `Node::parent`
     // is slow because it searches from the root.
-    let mut stack = vec![(position, true, Some((tree.root_node(), "")))];
+    let mut stack = vec![(position, true, Some((root, "")))];
 
     while let Some((end, literal, node)) = stack.pop() {
         let text = &source[position..end];
@@ -208,7 +249,8 @@ fn slices(source: &str, language: tree_sitter::Language) -> Vec<&str> {
         let Some((node, parent)) = node else {
             continue;
         };
-        let (kind, end) = (node.kind(), node.end_byte());
+        let kind = node.kind();
+        let end = node.end_byte();
         let text = source[position..end].trim();
 
         // Most grammars call comments `comment`, `line_comment`, `block_comment` or similar, and
@@ -282,9 +324,9 @@ fn slices(source: &str, language: tree_sitter::Language) -> Vec<&str> {
             )
             // These kinds are code in other languages, so check the kind of the root as well.
             || matches!(
-                (root, kind),
-                ("document", "string_literal") // Device Tree: `"..."`, around escapes
-                    | ("toplevel", "string_literal") // MLIR: `"..."`, around escapes
+                (root.kind(), kind),
+                // Device Tree and MLIR: `"..."`, around escapes
+                ("document" | "toplevel", "string_literal")
                     | ("makefile", "text") // Makefile: value or argument, around `$(...)`
             );
 
@@ -300,9 +342,7 @@ fn slices(source: &str, language: tree_sitter::Language) -> Vec<&str> {
 }
 
 fn display(path: &Path) -> String {
-    let name = path
-        .to_string_lossy()
-        .replace(std::path::MAIN_SEPARATOR, "/");
+    let name = path.to_string_lossy().replace(MAIN_SEPARATOR, "/");
 
     if name.contains(char::is_control) {
         format!("{name:?}")
@@ -323,33 +363,24 @@ fn main() -> Result<()> {
         }));
     }
 
-    anstyle_query::windows::enable_ansi_colors();
-    match inner_main(
-        &std::env::args()
-            .skip(1)
-            .map(|arg| &*arg.leak())
-            .collect::<Vec<_>>(),
-        &|| Ok(io::read_to_string(io::stdin())?),
-        io::stdout().is_terminal() && !anstyle_query::no_color(),
-    ) {
-        Ok(output) => match io::stdout().write_all(output.as_bytes()) {
-            // The reader, such as `head`, can exit without reading everything.
-            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {}
-            result => result?,
-        },
-        // Invalid arguments, `--help` or `--version`.
-        Err(error) => error.downcast::<clap::Error>()?.exit(),
-    }
+    let output = inner_main(std::env::args_os().skip(1), &|| {
+        io::read_to_string(io::stdin())
+    })
+    // Invalid arguments, `--help` or `--version`.
+    .or_else(|error| -> Result<_> { error.downcast::<clap::Error>()?.exit() })?;
 
-    Ok(())
+    match anstream::stdout().write_all(output.as_bytes()) {
+        // The reader, such as `head`, can exit without reading everything.
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        result => Ok(result?),
+    }
 }
 
 /// Runs the program with the given arguments, not including the program name, and returns
 /// what it should print. `read_stdin` is only called if no path is given.
 fn inner_main(
-    args: &[&str],
-    read_stdin: &dyn Fn() -> Result<String>,
-    color: bool,
+    args: impl IntoIterator<Item: Into<std::ffi::OsString> + Clone>,
+    read_stdin: &dyn Fn() -> io::Result<String>,
 ) -> Result<String> {
     let Args {
         summary,
@@ -361,41 +392,28 @@ fn inner_main(
     } = Args::try_parse_from(args)?;
 
     if languages {
-        let mut names: Vec<_> = linguist::definitions::LANGUAGES
-            .keys()
-            .map(String::as_str)
-            .chain(OTHER_LANGUAGES.iter().copied())
-            .filter(|name| grammar(name, "").is_some())
-            .collect();
+        let mut names = LANGUAGES.to_vec();
         names.sort_by_key(|name| name.to_lowercase());
         return Ok(names.join("\n") + "\n");
     }
 
     // The contents of each file before and after.
-    let mut files: BTreeMap<std::path::PathBuf, [Option<Vec<u8>>; 2]> = BTreeMap::new();
+    let mut files = BTreeMap::new();
 
-    // The name and location of each side.
-    let side = |path| {
-        (
-            str::rsplit(path, std::path::is_separator).next().unwrap(),
-            path,
-        )
-    };
+    if path.is_none() {
+        files.insert("-".into(), [None, Some(read_stdin()?.into())]);
+    }
 
-    let null = ("", "/dev/null");
+    let mut paths = [&path, &new_path].map(|path| path.as_deref().unwrap_or("/dev/null"));
 
-    let sides = match (&path, &new_path) {
-        (None, _) => {
-            files.insert("-".into(), [None, Some(read_stdin()?.into())]);
-            [null, ("-", null.1)]
-        }
-        (Some(path), None) => [null, side(path)],
-        (Some(old), Some(new)) => [side(old), side(new)],
-    };
+    if new_path.is_none() {
+        paths.reverse(); // Everything is new.
+    }
 
-    let any_dir = sides.iter().any(|side| Path::new(side.1).is_dir());
+    let names = paths.map(|path| path.rsplit(is_separator).next().unwrap());
+    let any_dir = paths.iter().any(|path| Path::new(path).is_dir());
 
-    for (i, (name, path)) in sides.into_iter().enumerate() {
+    for (i, path) in paths.into_iter().enumerate() {
         // Git passes this for added and deleted files, and Git for Windows' shell can translate
         // it to the NUL device.
         if path == "/dev/null"
@@ -403,38 +421,6 @@ fn inner_main(
         {
             continue;
         }
-
-        let read = |entry: std::result::Result<ignore::DirEntry, _>| {
-            let entry = entry?;
-            let metadata = entry.metadata()?;
-            if metadata.is_dir() {
-                return Ok(None);
-            }
-
-            let location = entry.path();
-
-            let name = if entry.depth() > 0 {
-                location.strip_prefix(path)?.to_path_buf()
-            } else if any_dir {
-                name.into()
-            } else {
-                // Two files are compared with each other even if their names differ.
-                sides[1].0.into()
-            };
-
-            // Errors from `ignore` include the path, but those from `std` don't.
-            let with_path = |error| anyhow!("{}: {error}", display(location));
-
-            let contents =
-                if metadata.is_file() || location.metadata().map_err(with_path)?.is_file() {
-                    std::fs::read(location).map_err(with_path)?
-                } else {
-                    // Unsupported, because of the NUL, and different from any other.
-                    format!("\0{location:?}").into()
-                };
-
-            Ok(Some((name, contents)))
-        };
 
         let (sender, receiver) = std::sync::mpsc::channel::<Result<_>>();
         ignore::WalkBuilder::new(path)
@@ -446,15 +432,44 @@ fn inner_main(
             .build_parallel()
             .run(|| {
                 Box::new(|entry| {
-                    sender.send(read(entry)).unwrap();
+                    let read = || {
+                        let entry = entry?;
+                        let metadata = entry.metadata()?;
+                        if metadata.is_dir() {
+                            return Ok(None);
+                        }
+
+                        let location = entry.path();
+
+                        let name = if entry.depth() > 0 {
+                            location.strip_prefix(path)?.to_path_buf()
+                        } else {
+                            // Two files are compared with each other even if their names differ.
+                            names[if any_dir { i } else { 1 }].into()
+                        };
+
+                        // Errors from `ignore` include the path, but those from `std` don't.
+                        let with_path = |error| anyhow::anyhow!("{}: {error}", display(location));
+
+                        let contents = if metadata.is_file()
+                            || location.metadata().map_err(with_path)?.is_file()
+                        {
+                            std::fs::read(location).map_err(with_path)?
+                        } else {
+                            // Unsupported, because of the NUL, and different from any other.
+                            format!("\0{location:?}").into()
+                        };
+
+                        Ok(Some((name, contents)))
+                    };
+                    sender.send(read()).unwrap();
                     ignore::WalkState::Continue
                 })
             });
-        drop(sender);
 
-        for file in receiver {
+        for file in receiver.try_iter() {
             if let Some((name, contents)) = file? {
-                files.entry(name).or_insert([None, None])[i] = Some(contents);
+                files.entry(name).or_default()[i] = Some(contents);
             }
         }
     }
@@ -463,9 +478,9 @@ fn inner_main(
     // several have the same contents.
     let mut rows = BTreeMap::new();
     for (from, contents) in &files {
-        if contents[1].is_none()
+        if let [old, None] = contents
             && let Some((to, _)) = files.iter().find(|(to, other)| {
-                other[0].is_none() && other[1] == contents[0] && !rows.contains_key(to)
+                other[0].is_none() && other[1] == *old && !rows.contains_key(to)
             })
         {
             rows.insert(from, format!("moved to {}", display(to)));
@@ -479,17 +494,18 @@ fn inner_main(
         .iter()
         .filter(|(name, [old, new])| !(rows.contains_key(name) || list && old == new))
         .collect();
+
     // Start the largest files first, so that the other threads are not left waiting for them.
-    changed.sort_by_key(|(_, contents)| {
-        std::cmp::Reverse(contents.iter().flatten().map(Vec::len).sum::<usize>())
-    });
+    changed.sort_by_key(|(_, contents)| contents.iter().flatten().flatten().count());
 
     let deltas = changed
         .into_iter()
+        .rev()
         .par_bridge()
         .map(|(name, contents)| {
             // A missing file is the same as an empty one.
-            let (mut sources, mut languages) = ([""; 2], [None; 2]);
+            let mut sources = [""; 2];
+            let mut languages = [None, None];
 
             for i in [0, 1] {
                 if let Some(contents) = &contents[i] {
@@ -503,80 +519,37 @@ fn inner_main(
                     let path = if any_dir {
                         name.to_string_lossy()
                     } else {
-                        sides[i].0.into()
+                        names[i].into()
                     };
 
-                    // Linguist does not know these files.
-                    let language = match path.rsplit('.').next() {
-                        Some("dts" | "dtsi" | "dtso" | "its") => Some("Device Tree"),
-                        Some("nwk" | "nh" | "nhx") => Some("Newick"),
-                        Some("ilproj") => Some("XML"),
-                        Some("arb") => Some("JSON"),
-                        Some("frag") => Some("GLSL"),
-                        Some("fir") => Some("MLIR"), // Fortran IR, from LLVM's Flang
-                        Some("flow") if path.ends_with(".js.flow") => Some("Flow"),
-                        // TableGen, which Linguist takes for C++ if it has a comment for Emacs
-                        Some("td") => None,
-                        // From the Rust compiler, unlike LLVM's, which is YAML
-                        Some("mir") if source.starts_with("//") => None,
-                        Some("fixed") => Some("Rust"), // Expected output of Clippy's fixes
-                        // Configuration of LLVM's test runner
-                        Some("cfg")
-                            if path.ends_with("lit.cfg") || path.ends_with("lit.local.cfg") =>
-                        {
-                            Some("Python")
-                        }
-                        _ if Path::new(&*path)
-                            .file_prefix()
-                            .is_some_and(|name| name == "Kconfig") =>
-                        {
-                            Some("Kconfig")
-                        }
-                        _ => linguist::detect_language(&*path, Some(source))
-                            .or_else(|error| match &error {
-                                // Very long lines can exceed the backtracking limit of
-                                // Linguist's regexes. Only the message tells this apart from
-                                // an invalid regex.
-                                linguist::LinguistError::InvalidRegex {
-                                    error: message, ..
-                                } if message.contains("backtracking count exceeded") => {
-                                    let start = &source[..source.floor_char_boundary(1000)];
-                                    linguist::detect_language(&*path, Some(start))
-                                }
-                                _ => Err(error),
-                            })?
-                            .iter()
-                            .map(|language| language.name)
-                            .min_by_key(|name| {
-                                DEFAULT_LANGUAGES
-                                    .iter()
-                                    .position(|default| default == name)
-                                    .unwrap_or(DEFAULT_LANGUAGES.len())
-                            }),
-                    };
-
-                    languages[i] = language.and_then(|language| grammar(language, &path));
+                    languages[i] = grammar(detect_language(&path, source)?);
                 }
             }
 
-            let Some(fallback) = languages[0].or(languages[1]) else {
-                return Ok((name, None));
-            };
+            let [old, new] = languages.each_ref().map(Option::as_ref);
+            Ok((
+                name,
+                old.or(new).map(|fallback| {
+                    let (old, new) = rayon::join(
+                        || slices(sources[0], old.unwrap_or(fallback)),
+                        || slices(sources[1], new.unwrap_or(fallback)),
+                    );
 
-            let side = |i: usize| slices(sources[i], languages[i].unwrap_or(fallback).into());
-            let (old, new) = rayon::join(|| side(0), || side(1));
+                    let mut delta = [old.len(), new.len()];
 
-            let mut delta = [old.len(), new.len()];
-            // Patience gives smaller diffs than the default Myers, whose heuristics kick in on
-            // long lists, and is about as fast. RawMyers is minimal but far too slow on large
-            // rewrites.
-            for op in similar::capture_diff_slices(similar::Algorithm::Patience, &old, &new) {
-                if let similar::DiffOp::Equal { len, .. } = op {
-                    delta = delta.map(|count| count - len);
-                }
-            }
+                    // Patience gives smaller diffs than the default Myers, whose heuristics kick in on
+                    // long lists, and is about as fast. RawMyers is minimal but far too slow on large
+                    // rewrites.
+                    for op in similar::capture_diff_slices(similar::Algorithm::Patience, &old, &new)
+                    {
+                        if let similar::DiffOp::Equal { len, .. } = op {
+                            delta = delta.map(|count| count - len);
+                        }
+                    }
 
-            Ok((name, Some(delta)))
+                    delta
+                }),
+            ))
         })
         .collect::<Result<Vec<_>>>()?;
 
@@ -591,19 +564,14 @@ fn inner_main(
             return (added - common).to_string();
         }
 
-        [("+", added, 32), ("-", removed, 31)]
-            .into_iter()
-            .filter(|part| part.1 > common)
-            .map(|(sign, amount, code)| {
-                let part = format!("{sign}{}", amount - common);
-                if color {
-                    format!("\x1b[{code}m{part}\x1b[0m")
-                } else {
-                    part
-                }
+        [("32m+", added), ("31m-", removed)]
+            .map(|(sign, amount)| match amount - common {
+                0 => String::new(),
+                amount => format!("\x1b[{sign}{amount}\x1b[0m"),
             })
-            .collect::<Vec<_>>()
             .join(" ")
+            .trim()
+            .into()
     };
 
     // Unsupported if every file is.
@@ -623,17 +591,20 @@ fn inner_main(
         return Ok(total + "\n");
     }
 
-    let width = rows.keys().map(|name| display(name).chars().count()).max();
+    let width = rows
+        .keys()
+        .map(|name| display(name).chars().count())
+        .max()
+        .unwrap_or(0);
     let output: String = rows
         .iter()
-        .map(|(name, value)| format!(" {:1$} | {value}\n", display(name), width.unwrap_or(0)))
+        .map(|(name, value)| format!(" {:width$} | {value}\n", display(name)))
         .collect();
 
-    Ok(output
-        + &format!(
-            " {} {}file{}, {total} tokens total\n",
-            rows.len(),
-            if new_path.is_none() { "" } else { "changed " },
-            if rows.len() == 1 { "" } else { "s" },
-        ))
+    Ok(format!(
+        "{output} {} {}file{}, {total} tokens total\n",
+        rows.len(),
+        if new_path.is_none() { "" } else { "changed " },
+        if rows.len() == 1 { "" } else { "s" },
+    ))
 }

@@ -521,7 +521,7 @@ dependencies = [
 name = "syntaxstat"
 version = "0.1.0"
 dependencies = [
- "anstyle-query",
+ "anstream",
  "anyhow",
  "clap",
  "codebook-tree-sitter-latex",

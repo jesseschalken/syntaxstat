@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::{Result, display, inner_main};
+use crate::{display, inner_main};
 
 /// A temporary directory, deleted when dropped.
 struct TempDir(PathBuf);
@@ -94,17 +94,19 @@ fn link_directory(target: &str, link: &str) {
 }
 
 /// For tests that shouldn't read stdin.
-fn no_stdin() -> Result<String> {
+fn no_stdin() -> io::Result<String> {
     panic!("stdin should not be read")
 }
 
+/// Returns the output without colors.
 fn run(args: &[&str]) -> String {
-    inner_main(args, &no_stdin, false).unwrap()
+    let output = inner_main(args, &no_stdin).unwrap();
+    anstream::adapter::strip_str(&output).to_string()
 }
 
 /// Runs with arguments that should fail to read the given path.
 fn assert_unreadable(args: &[&str], path: &str) {
-    let error = inner_main(args, &no_stdin, false).unwrap_err().to_string();
+    let error = inner_main(args, &no_stdin).unwrap_err().to_string();
     let (error, path) = (error.replace('\\', "/"), path.replace('\\', "/"));
     assert!(error.starts_with(&format!("{path}: ")), "{error}");
 }
@@ -148,11 +150,11 @@ fn one_file_is_counted() {
 
 #[test]
 fn stdin_is_counted() {
-    let count = |text: &str| inner_main(&[], &|| Ok(text.into()), false).unwrap();
+    let count = |text: &str| inner_main([""; 0], &|| Ok(text.into())).unwrap();
     assert_eq!(count("#!/usr/bin/env python\nx = 1\n"), "3\n");
     assert_eq!(count("hello"), "<unsupported>\n");
     assert_eq!(
-        inner_main(&["--summary"], &|| Ok("hello".into()), false).unwrap(),
+        inner_main(&["--summary"], &|| Ok("hello".into())).unwrap(),
         " - | <unsupported>\n 1 file, <unsupported> tokens total\n"
     );
 }
@@ -195,7 +197,7 @@ fn two_files_are_compared() {
         " b.py | +2 -1\n 1 changed file, +2 -1 tokens total\n"
     );
     assert_eq!(
-        inner_main(&[&a, &b], &no_stdin, true).unwrap(),
+        inner_main(&[&a, &b], &no_stdin).unwrap(),
         "\x1b[32m+2\x1b[0m \x1b[31m-1\x1b[0m\n"
     );
 }
@@ -233,7 +235,7 @@ fn invalid_arguments_are_usage_errors() {
         &["--summary", "--oneline"],
         &["a", "b", "c"],
     ] {
-        let error = inner_main(args, &no_stdin, false).unwrap_err();
+        let error = inner_main(args, &no_stdin).unwrap_err();
         assert!(error.is::<clap::Error>());
         assert!(error.to_string().contains("Usage: syntaxstat"));
     }
@@ -241,7 +243,7 @@ fn invalid_arguments_are_usage_errors() {
 
 #[test]
 fn languages_are_listed() {
-    let output = inner_main(&["--languages"], &no_stdin, false).unwrap();
+    let output = inner_main(&["--languages"], &no_stdin).unwrap();
     let languages: Vec<&str> = output.lines().collect();
     assert_eq!(languages[..3], ["Ada", "Apex", "Assembly"]);
     // Linguist knows Rust and COBOL but not Flow and Kconfig.
@@ -249,12 +251,12 @@ fn languages_are_listed() {
         assert!(languages.contains(&language));
     }
     assert!(!languages.contains(&"COBOL"));
-    assert!(inner_main(&["--languages", "a.py"], &no_stdin, false).is_err());
+    assert!(inner_main(&["--languages", "a.py"], &no_stdin).is_err());
 }
 
 #[test]
 fn help_is_shown() {
-    let error = inner_main(&["--help"], &no_stdin, false).unwrap_err();
+    let error = inner_main(&["--help"], &no_stdin).unwrap_err();
     assert_eq!(
         error.to_string(),
         "\
@@ -312,8 +314,8 @@ fn unreadable_directories_are_errors() {
 
 #[test]
 fn unreadable_stdin_is_an_error() {
-    let broken = || Err(io::Error::from(io::ErrorKind::BrokenPipe).into());
-    let error = inner_main(&[], &broken, false).unwrap_err();
+    let broken = || Err(io::ErrorKind::BrokenPipe.into());
+    let error = inner_main([""; 0], &broken).unwrap_err();
     assert!(error.is::<io::Error>());
 }
 
