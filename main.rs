@@ -44,7 +44,7 @@ struct Args {
 /// Languages to prefer when Linguist finds several for a file, most preferred first. A language
 /// is only listed if Linguist would otherwise put a less likely one first. Some are unsupported,
 /// so that their files are not parsed as another language.
-const DEFAULT_LANGUAGES: [&str; 26] = [
+const DEFAULT_LANGUAGES: &[&str] = &[
     "AL",                 // .al, over Perl
     "JSON with Comments", // .eslintrc, over YAML
     "RPM Spec",           // .spec, over Python
@@ -86,7 +86,7 @@ macro_rules! grammar {
 }
 
 /// Languages that Linguist does not know.
-const OTHER_LANGUAGES: [&str; 4] = ["Device Tree", "Flow", "Kconfig", "Newick"];
+const OTHER_LANGUAGES: &[&str] = &["Device Tree", "Flow", "Kconfig", "Newick"];
 
 /// Finds the grammar for a language. Some languages have several, chosen by the file's extension.
 fn grammar(language: &str, path: &str) -> Option<LanguageFn> {
@@ -364,7 +364,7 @@ fn inner_main(
         let mut names: Vec<_> = linguist::definitions::LANGUAGES
             .keys()
             .map(String::as_str)
-            .chain(OTHER_LANGUAGES)
+            .chain(OTHER_LANGUAGES.iter().copied())
             .filter(|name| grammar(name, "").is_some())
             .collect();
         names.sort_by_key(|name| name.to_lowercase());
