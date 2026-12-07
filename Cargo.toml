@@ -20,6 +20,7 @@ ignore = "0.4.35"
 konomanoasa-tree-sitter-gitignore = "0.9.0"
 libmimalloc-sys = { version = "0.1.49", features = ["extended"] }
 linguist = "0.1.19"
+mimalloc = "0.1.52"
 rayon = "1.12.0"
 similar = "3.3.0"
 tree-sitter = "0.27.3"

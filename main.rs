@@ -13,6 +13,9 @@ use clap::Parser;
 use rayon::prelude::*;
 use tree_sitter::Language;
 
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 /// Counts syntax tokens excluding comments, or the tokens added and removed between two files or
 /// directories.
 #[derive(Parser)]
