@@ -3,8 +3,9 @@ mod tests;
 
 use std::{
     collections::BTreeMap,
+    fs::FileType,
     io::{self, Write},
-    path::{MAIN_SEPARATOR, Path, is_separator},
+    path::{MAIN_SEPARATOR, Path, PathBuf, is_separator},
 };
 
 use anyhow::Result;
@@ -351,6 +352,26 @@ fn display(path: &Path) -> String {
     }
 }
 
+/// Lists a directory and everything in it that Git does not ignore, or a single file.
+fn walk(path: &str) -> Result<Vec<(PathBuf, FileType)>> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    ignore::WalkBuilder::new(path)
+        .hidden(false)
+        // Git's own directory is not part of the working tree.
+        .filter_entry(|entry| entry.file_name() != ".git")
+        .build_parallel()
+        .run(|| {
+            Box::new(|entry| {
+                sender
+                    .send(entry.map(|entry| (entry.path().into(), entry.file_type().unwrap())))
+                    .unwrap();
+                ignore::WalkState::Continue
+            })
+        });
+    drop(sender);
+    Ok(receiver.into_iter().collect::<Result<_, _>>()?)
+}
+
 fn main() -> Result<()> {
     // Parsing allocates a lot, which takes about 15% less CPU time than with Windows' allocator.
     // SAFETY: the functions belong together, and nothing has used tree-sitter yet.
@@ -404,7 +425,10 @@ fn inner_main(
         files.insert("-".into(), [None, Some(read_stdin()?.into())]);
     }
 
-    let mut paths = [&path, &new_path].map(|path| path.as_deref().unwrap_or("/dev/null"));
+    let mut paths = [&path, &new_path].map(|path| match path.as_deref().unwrap_or("/dev/null") {
+        "-" => "./-", // `walk` would take it to mean stdin.
+        path => path,
+    });
 
     if new_path.is_none() {
         paths.reverse(); // Everything is new.
@@ -413,64 +437,45 @@ fn inner_main(
     let names = paths.map(|path| path.rsplit(is_separator).next().unwrap());
     let any_dir = paths.iter().any(|path| Path::new(path).is_dir());
 
-    let (sender, receiver) = std::sync::mpsc::channel::<Result<_>>();
-    paths.into_par_iter().enumerate().for_each(|(i, path)| {
+    for (i, path) in paths.into_iter().enumerate() {
         // Git passes this for added and deleted files, and Git for Windows' shell can translate
         // it to the NUL device.
         if path == "/dev/null"
             || cfg!(windows) && path.trim_end_matches(':').eq_ignore_ascii_case("nul")
         {
-            return;
+            continue;
         }
 
-        ignore::WalkBuilder::new(path)
-            .hidden(false)
-            // Git's own directory is not part of the working tree.
-            .filter_entry(|entry| entry.file_name() != ".git")
-            // The default is at most 12. Two sides share the threads.
-            .threads(rayon::current_num_threads().div_ceil(if new_path.is_some() { 2 } else { 1 }))
-            .build_parallel()
-            .run(|| {
-                Box::new(|entry| {
-                    let read = || {
-                        let entry = entry?;
-                        let metadata = entry.metadata()?;
-                        if metadata.is_dir() {
-                            return Ok(None);
-                        }
+        let side = walk(path)?
+            .par_iter()
+            .map(|(location, file_type)| {
+                if file_type.is_dir() {
+                    return Ok(None);
+                }
 
-                        let location = entry.path();
+                let name = if location == Path::new(path) {
+                    // Two files are compared with each other even if their names differ.
+                    names[if any_dir { i } else { 1 }].into()
+                } else {
+                    location.strip_prefix(path)?.to_path_buf()
+                };
 
-                        let name = if entry.depth() > 0 {
-                            location.strip_prefix(path)?.to_path_buf()
-                        } else {
-                            // Two files are compared with each other even if their names differ.
-                            names[if any_dir { i } else { 1 }].into()
-                        };
+                // Errors from `walk` include the path, but those from `std` don't.
+                let with_path = |error| anyhow::anyhow!("{}: {error}", display(location));
 
-                        // Errors from `ignore` include the path, but those from `std` don't.
-                        let with_path = |error| anyhow::anyhow!("{}: {error}", display(location));
-
-                        let contents = if metadata.is_file()
-                            || location.metadata().map_err(with_path)?.is_file()
-                        {
-                            std::fs::read(location).map_err(with_path)?
-                        } else {
-                            // Unsupported, because of the NUL, and different from any other.
-                            format!("\0{location:?}").into()
-                        };
-
-                        Ok(Some((i, name, contents)))
+                let contents =
+                    if file_type.is_file() || location.metadata().map_err(with_path)?.is_file() {
+                        std::fs::read(location).map_err(with_path)?
+                    } else {
+                        // Unsupported, because of the NUL, and different from any other.
+                        format!("\0{location:?}").into()
                     };
-                    sender.send(read()).unwrap();
-                    ignore::WalkState::Continue
-                })
-            });
-    });
 
-    drop(sender);
-    for file in receiver {
-        if let Some((i, name, contents)) = file? {
+                Ok(Some((name, contents)))
+            })
+            .collect::<Result<Vec<_>>>()?;
+
+        for (name, contents) in side.into_iter().flatten() {
             files.entry(name).or_default()[i] = Some(contents);
         }
     }
