@@ -420,6 +420,14 @@ fn unknown_and_binary_files_are_unsupported() {
 }
 
 #[test]
+fn files_that_look_like_another_language_are_unsupported() {
+    let table = "//===- a.td -*- C++ -*-===//\ndef A;\n";
+    assert_eq!(count("a.td", table), "<unsupported>");
+    let mir = "// MIR for `f` after built\n\nfn f() -> () {\n}\n";
+    assert_eq!(count("a.mir", mir), "<unsupported>");
+}
+
+#[test]
 fn the_language_of_either_side_is_used_if_the_other_is_unknown() {
     let dir = TempDir::new(&[("a.py", "x = 1\n"), ("b.unknown", "x = 2\n")]);
     let (a, b) = (dir.path("a.py"), dir.path("b.unknown"));
@@ -519,6 +527,7 @@ fn every_language_is_counted() {
         ("a.html", "<p>a</p>\n", 7),
         ("a.java", "class A {}\n", 4),
         ("a.js", "a(b)\n", 4),
+        ("b.js", "// @flow\nopaque type A = {...};\n", 8),
         ("a.json", "[1]\n", 3),
         ("a.jl", "x = 1\n", 3),
         ("a.kt", "val x = 1\n", 4),
@@ -586,6 +595,9 @@ fn every_language_is_counted() {
         ("a.mlir", "func.func @f() {\n  return // a\n}\n", 8),
         ("Kconfig", "# a\ncomment \"b c\"\n", 4),
         ("Kconfig.debug", "config A\n\tbool \"b\"\n", 6),
+        ("a.frag", "uniform vec2 a; // b\n", 4),
+        ("a.vert", "uniform vec2 a; // b\n", 4),
+        ("a.mir", "a: 1\n", 3),
         ("a.hlsl", "float4 a; // b\n", 3),
         ("a.cu", "__global__ void f() {}\n", 7),
         ("a.hip", "__global__ void f() {}\n", 7),

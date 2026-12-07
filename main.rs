@@ -53,7 +53,7 @@ const DEFAULT_LANGUAGES: [&str; 26] = [
     "Tact",               // .tact, over JSON
     "Yacc",               // .yy, over JSON
     "C",                  // .h, over C++
-    "JavaScript",         // .es, over Erlang, and .frag and .gs, over GLSL
+    "JavaScript",         // .es, over Erlang, and .gs, over GLSL
     "JSON",               // .releaserc, over YAML
     "Scala",              // .sc, over SuperCollider
     "SuperCollider",      // .scd, over Markdown
@@ -105,6 +105,7 @@ fn grammar(language: &str, path: &str) -> Option<LanguageFn> {
             "C#" => tree_sitter_c_sharp::LANGUAGE,
             "C++" => tree_sitter_cpp::LANGUAGE,
             "Cuda" | "HIP" => tree_sitter_cuda::LANGUAGE,
+            "GLSL" => tree_sitter_glsl::LANGUAGE_GLSL,
             "HLSL" => tree_sitter_hlsl::LANGUAGE_HLSL,
             "Objective-C" | "Objective-C++" => tree_sitter_objc::LANGUAGE,
             "Protocol Buffer" => tree_sitter_proto::LANGUAGE,
@@ -138,7 +139,7 @@ fn grammar(language: &str, path: &str) -> Option<LanguageFn> {
         HCL tree_sitter_hcl
         HTML tree_sitter_html
         Java tree_sitter_java
-        JavaScript tree_sitter_javascript
+        JavaScript tree_sitter_flow // Also JavaScript without types
         Julia tree_sitter_julia
         Lua tree_sitter_lua
         Makefile tree_sitter_make
@@ -511,6 +512,11 @@ fn inner_main(
                         Some("nwk" | "nh" | "nhx") => Some("Newick"),
                         Some("ilproj") => Some("XML"),
                         Some("arb") => Some("JSON"),
+                        Some("frag") => Some("GLSL"),
+                        // TableGen, which Linguist takes for C++ if it has a comment for Emacs
+                        Some("td") => None,
+                        // From the Rust compiler, unlike LLVM's, which is YAML
+                        Some("mir") if source.starts_with("//") => None,
                         Some("fixed") => Some("Rust"), // Expected output of Clippy's fixes
                         // Configuration of LLVM's test runner
                         Some("cfg")
