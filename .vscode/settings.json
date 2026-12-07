@@ -1,0 +1,6 @@
+{
+    "rust-analyzer.files.exclude": ["bench-repos", "bench.py"],
+    "files.watcherExclude": {
+        "**/bench-repos/**": true
+    }
+}
