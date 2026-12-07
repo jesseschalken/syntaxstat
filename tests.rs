@@ -244,8 +244,10 @@ fn languages_are_listed() {
     let output = inner_main(&["--languages"], &no_stdin, false).unwrap();
     let languages: Vec<&str> = output.lines().collect();
     assert_eq!(languages[..3], ["Ada", "Apex", "Assembly"]);
-    // Linguist knows Rust and COBOL but not Kconfig.
-    assert!(languages.contains(&"Rust") && languages.contains(&"Kconfig"));
+    // Linguist knows Rust and COBOL but not Flow and Kconfig.
+    for language in ["Rust", "Flow", "Kconfig"] {
+        assert!(languages.contains(&language));
+    }
     assert!(!languages.contains(&"COBOL"));
     assert!(inner_main(&["--languages", "a.py"], &no_stdin, false).is_err());
 }
@@ -528,6 +530,7 @@ fn every_language_is_counted() {
         ("a.java", "class A {}\n", 4),
         ("a.js", "a(b)\n", 4),
         ("b.js", "// @flow\nopaque type A = {...};\n", 8),
+        ("b.js.flow", "declare type A = {...};\n", 8),
         ("a.json", "[1]\n", 3),
         ("a.jl", "x = 1\n", 3),
         ("a.kt", "val x = 1\n", 4),

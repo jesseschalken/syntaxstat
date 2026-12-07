@@ -86,7 +86,7 @@ macro_rules! grammar {
 }
 
 /// Languages that Linguist does not know.
-const OTHER_LANGUAGES: [&str; 3] = ["Device Tree", "Kconfig", "Newick"];
+const OTHER_LANGUAGES: [&str; 4] = ["Device Tree", "Flow", "Kconfig", "Newick"];
 
 /// Finds the grammar for a language. Some languages have several, chosen by the file's extension.
 fn grammar(language: &str, path: &str) -> Option<LanguageFn> {
@@ -105,6 +105,7 @@ fn grammar(language: &str, path: &str) -> Option<LanguageFn> {
             "C#" => tree_sitter_c_sharp::LANGUAGE,
             "C++" => tree_sitter_cpp::LANGUAGE,
             "Cuda" | "HIP" => tree_sitter_cuda::LANGUAGE,
+            "JavaScript" | "Flow" => tree_sitter_flow::LANGUAGE,
             "GLSL" => tree_sitter_glsl::LANGUAGE_GLSL,
             "HLSL" => tree_sitter_hlsl::LANGUAGE_HLSL,
             "Objective-C" | "Objective-C++" => tree_sitter_objc::LANGUAGE,
@@ -139,7 +140,6 @@ fn grammar(language: &str, path: &str) -> Option<LanguageFn> {
         HCL tree_sitter_hcl
         HTML tree_sitter_html
         Java tree_sitter_java
-        JavaScript tree_sitter_flow // Also JavaScript without types
         Julia tree_sitter_julia
         Lua tree_sitter_lua
         Makefile tree_sitter_make
@@ -514,6 +514,7 @@ fn inner_main(
                         Some("arb") => Some("JSON"),
                         Some("frag") => Some("GLSL"),
                         Some("fir") => Some("MLIR"), // Fortran IR, from LLVM's Flang
+                        Some("flow") if path.ends_with(".js.flow") => Some("Flow"),
                         // TableGen, which Linguist takes for C++ if it has a comment for Emacs
                         Some("td") => None,
                         // From the Rust compiler, unlike LLVM's, which is YAML
