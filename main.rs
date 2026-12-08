@@ -434,26 +434,28 @@ fn inner_main(
         files.insert("-".into(), [None, Some(read_stdin()?.into())]);
     }
 
-    let mut paths = [&path, &new_path].map(|path| match path.as_deref().unwrap_or("/dev/null") {
-        "-" => "./-", // `walk` would take it to mean stdin.
-        path => path,
-    });
-
+    let mut paths = [path.as_deref(), new_path.as_deref()];
     if new_path.is_none() {
         paths.reverse(); // Everything is new.
     }
 
-    let names = paths.map(|path| path.rsplit(is_separator).next().unwrap());
-    let any_dir = paths.iter().any(|path| Path::new(path).is_dir());
+    let names =
+        paths.map(|path| path.map_or("-", |path| path.rsplit(is_separator).next().unwrap()));
 
-    let sides = paths.into_par_iter().enumerate().map(|(i, path)| {
+    let paths = paths.map(|path| match path? {
         // Git passes this for added and deleted files, and Git for Windows' shell can translate
         // it to the NUL device.
-        if path == "/dev/null"
-            || cfg!(windows) && path.trim_end_matches(':').eq_ignore_ascii_case("nul")
-        {
+        "/dev/null" => None,
+        path if cfg!(windows) && path.trim_end_matches(':').eq_ignore_ascii_case("nul") => None,
+        "-" => Some("./-"), // `walk` would take it to mean stdin.
+        path => Some(path),
+    });
+    let any_dir = paths.iter().flatten().any(|path| Path::new(path).is_dir());
+
+    let sides = paths.into_par_iter().enumerate().map(|(i, path)| {
+        let Some(path) = path else {
             return Ok(vec![]);
-        }
+        };
 
         walk(path, 1 + new_path.is_some() as usize)?
             .par_iter()
