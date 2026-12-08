@@ -5,6 +5,7 @@ use std::{
     collections::BTreeMap,
     fs::FileType,
     io::{self, Write},
+    ops::Add,
     path::{MAIN_SEPARATOR, Path, PathBuf, is_separator},
 };
 
@@ -460,6 +461,23 @@ fn moves(files: &Files) -> BTreeMap<&PathBuf, String> {
     moves
 }
 
+/// The text of a file, or `None` if it is binary.
+fn text(contents: &[u8]) -> Option<&str> {
+    str::from_utf8(contents)
+        .ok()
+        .filter(|text| !text.contains('\0'))
+}
+
+/// Counts the tokens in a file, detecting its language from the given path. `None` if it is not
+/// supported.
+fn count(contents: &[u8], path: &str) -> Result<Option<usize>> {
+    let Some(source) = text(contents) else {
+        return Ok(None);
+    };
+    let language = grammar(detect_language(path, source)?);
+    Ok(language.map(|language| slices(source, &language).len()))
+}
+
 /// Counts the tokens removed from and added to a file, detecting each side's language from the
 /// given path. `None` if it is not supported.
 fn delta(contents: &[Option<Vec<u8>>; 2], paths: [&str; 2]) -> Result<Option<[usize; 2]>> {
@@ -469,7 +487,7 @@ fn delta(contents: &[Option<Vec<u8>>; 2], paths: [&str; 2]) -> Result<Option<[us
 
     for i in [0, 1] {
         if let Some(contents) = &contents[i] {
-            let (Ok(source), false) = (str::from_utf8(contents), contents.contains(&0)) else {
+            let Some(source) = text(contents) else {
                 return Ok(None);
             };
             sources[i] = source;
@@ -505,15 +523,37 @@ fn diff(old: &[&str], new: &[&str]) -> [usize; 2] {
     delta
 }
 
-/// Formats the tokens removed and added, as a plain count if this is not a comparison. With
-/// `net`, the smaller amount is subtracted from both, leaving only a net addition or removal.
-fn show(delta: Option<[usize; 2]>, net: bool, comparison: bool) -> String {
+/// Runs `f` on every item in parallel, starting with the largest, so that the other threads are
+/// not left waiting for it at the end.
+fn largest_first<T: Send, R: Send>(
+    mut items: Vec<T>,
+    size: impl Fn(&T) -> usize,
+    f: impl Fn(T) -> Result<R> + Sync + Send,
+) -> Result<Vec<R>> {
+    items.sort_by_key(|item| std::cmp::Reverse(size(item)));
+    items.into_iter().par_bridge().map(f).collect()
+}
+
+/// Adds up the counts of the supported files. `None` if there are files and none is supported.
+fn sum<T: Default + Copy>(counts: &[Option<T>], add: fn(T, T) -> T) -> Option<T> {
+    let total = counts.iter().flatten().copied().reduce(add);
+    total.or(counts.is_empty().then(T::default))
+}
+
+/// Formats a count of tokens.
+fn show_count(count: Option<usize>) -> String {
+    count.map_or("<unsupported>".into(), |count| count.to_string())
+}
+
+/// Formats the tokens removed and added. With `net`, the smaller amount is subtracted from both,
+/// leaving only a net addition or removal.
+fn show_delta(delta: Option<[usize; 2]>, net: bool) -> String {
     let Some([removed, added]) = delta else {
         return "<unsupported>".into();
     };
     let common = net as usize * added.min(removed);
-    if !comparison || added.max(removed) == common {
-        return (added - common).to_string();
+    if added.max(removed) == common {
+        return "0".into();
     }
     [("32m+", added), ("31m-", removed)]
         .map(|(sign, amount)| match amount - common {
@@ -545,66 +585,97 @@ fn table(rows: &BTreeMap<&PathBuf, String>, total: &str, comparison: bool) -> St
     )
 }
 
-/// Runs the program with the given arguments, not including the program name, and returns
-/// what it should print. `read_stdin` is only called if no path is given.
-fn inner_main(
-    args: impl IntoIterator<Item: Into<std::ffi::OsString> + Clone>,
-    read_stdin: &dyn Fn() -> io::Result<String>,
-) -> Result<String> {
-    let Args {
-        summary,
-        oneline,
-        net,
-        filename,
-        list_languages,
-        path,
-        new_path,
-    } = Args::try_parse_from(args)?;
+/// The last part of a path, which names a file given directly.
+fn file_name(path: &str) -> &str {
+    path.rsplit(is_separator).next().unwrap()
+}
 
-    if list_languages {
-        let mut names = LANGUAGES.to_vec();
-        names.sort_by_key(|name| name.to_lowercase());
-        return Ok(names.join("\n") + "\n");
-    }
-
-    let comparison = new_path.is_some();
-
-    let mut paths = [path.as_deref(), new_path.as_deref()];
-    if !comparison {
-        paths.reverse(); // Everything is new.
-    }
-
-    let names =
-        paths.map(|path| path.map_or("-", |path| path.rsplit(is_separator).next().unwrap()));
-
-    let paths = paths.map(|path| match path? {
+/// The path to read, or `None` for the null device, which is the same as no file.
+fn readable(path: &str) -> Option<&str> {
+    match path {
         // Git passes this for added and deleted files, and Git for Windows' shell can translate
         // it to the NUL device.
         "/dev/null" => None,
         path if cfg!(windows) && path.trim_end_matches(':').eq_ignore_ascii_case("nul") => None,
         "-" => Some("./-"), // `walk` would take it to mean stdin.
         path => Some(path),
-    });
-    let any_dir = paths.iter().flatten().any(|path| Path::new(path).is_dir());
-
-    let mut files = Files::new();
-    if path.is_none() {
-        files.insert("-".into(), [None, Some(read_stdin()?.into())]);
     }
+}
+
+/// Runs the program with the given arguments, not including the program name, and returns
+/// what it should print. `read_stdin` is only called if no path is given.
+fn inner_main(
+    args: impl IntoIterator<Item: Into<std::ffi::OsString> + Clone>,
+    read_stdin: &dyn Fn() -> io::Result<String>,
+) -> Result<String> {
+    let args = Args::try_parse_from(args)?;
+
+    if args.list_languages {
+        let mut names = LANGUAGES.to_vec();
+        names.sort_by_key(|name| name.to_lowercase());
+        return Ok(names.join("\n") + "\n");
+    }
+
+    match (&args.path, &args.new_path) {
+        (Some(old), Some(new)) => compare(&args, old, new),
+        (path, _) => count_all(&args, path.as_deref(), read_stdin),
+    }
+}
+
+/// Counts the tokens in a file, every file in a directory, or stdin if `path` is `None`.
+fn count_all(
+    args: &Args,
+    path: Option<&str>,
+    read_stdin: &dyn Fn() -> io::Result<String>,
+) -> Result<String> {
+    let (files, dir) = match path.map(readable) {
+        None => (vec![("-".into(), read_stdin()?.into())], false),
+        Some(None) => (vec![], false),
+        Some(Some(path)) => (read(path, file_name(path), 1)?, Path::new(path).is_dir()),
+    };
+
+    let counts = largest_first(
+        files,
+        |(_, contents)| contents.len(),
+        |(name, contents)| {
+            let name_lossy = name.to_string_lossy();
+            let path = args.filename.as_deref().unwrap_or(&name_lossy);
+            let count = count(&contents, path)?;
+            Ok((name, count))
+        },
+    )?;
+
+    let total = show_count(sum(
+        &counts.iter().map(|count| count.1).collect::<Vec<_>>(),
+        Add::add,
+    ));
+    if args.oneline || !(args.summary || dir) {
+        return Ok(total + "\n");
+    }
+
+    let rows = counts
+        .iter()
+        .map(|(name, count)| (name, show_count(*count)))
+        .collect();
+    Ok(table(&rows, &total, false))
+}
+
+/// Counts the tokens removed and added between two files or directories.
+fn compare(args: &Args, old: &str, new: &str) -> Result<String> {
+    let names = [old, new].map(file_name);
+    let paths = [old, new].map(readable);
+    let any_dir = paths.iter().flatten().any(|path| Path::new(path).is_dir());
 
     // Two files are compared with each other even if their names differ.
     let sides = paths
         .into_par_iter()
         .enumerate()
         .map(|(i, path)| match path {
-            Some(path) => read(
-                path,
-                names[if any_dir { i } else { 1 }],
-                1 + comparison as usize,
-            ),
+            Some(path) => read(path, names[if any_dir { i } else { 1 }], 2),
             None => Ok(vec![]),
         });
 
+    let mut files = Files::new();
     for (i, side) in sides.collect::<Result<Vec<_>>>()?.into_iter().enumerate() {
         for (name, contents) in side {
             files.entry(name).or_default()[i] = Some(contents);
@@ -612,48 +683,40 @@ fn inner_main(
     }
 
     let mut rows = moves(&files);
-    let list = summary || any_dir;
+    let list = args.summary || any_dir;
 
-    let mut changed: Vec<_> = files
+    let changed: Vec<_> = files
         .iter()
         .filter(|(name, [old, new])| !(rows.contains_key(name) || list && old == new))
         .collect();
 
-    // Start the largest files first, so that the other threads are not left waiting for them.
-    changed.sort_by_key(|(_, contents)| contents.iter().flatten().flatten().count());
-
-    let deltas = changed
-        .into_iter()
-        .rev()
-        .par_bridge()
-        .map(|(name, contents)| {
+    let deltas = largest_first(
+        changed,
+        |(_, contents)| contents.iter().flatten().map(Vec::len).sum(),
+        |(name, contents)| {
             let name_lossy = name.to_string_lossy();
-            let paths = match &filename {
+            let paths = match &args.filename {
                 Some(filename) => [filename.as_str(); 2],
                 None if any_dir => [&*name_lossy; 2],
                 None => names,
             };
             Ok((name, delta(contents, paths)?))
-        })
-        .collect::<Result<Vec<_>>>()?;
+        },
+    )?;
 
-    // Unsupported if every file is.
-    let total = show(
-        deltas
-            .iter()
-            .filter_map(|delta| delta.1)
-            .reduce(|[a, b], [c, d]| [a + c, b + d])
-            .or((!rows.is_empty() || deltas.is_empty()).then_some([0; 2])),
-        net,
-        comparison,
-    );
+    // Moved files count as unchanged.
+    let mut sums: Vec<_> = deltas.iter().map(|delta| delta.1).collect();
+    if !rows.is_empty() {
+        sums.push(Some([0; 2]));
+    }
+    let total = show_delta(sum(&sums, |[a, b], [c, d]| [a + c, b + d]), args.net);
 
-    if oneline || !list {
+    if args.oneline || !list {
         return Ok(total + "\n");
     }
 
     for (name, delta) in deltas {
-        rows.insert(name, show(delta, net, comparison));
+        rows.insert(name, show_delta(delta, args.net));
     }
-    Ok(table(&rows, &total, comparison))
+    Ok(table(&rows, &total, true))
 }
