@@ -405,6 +405,146 @@ fn main() -> Result<()> {
     }
 }
 
+/// The contents of each file before and after, by name. `None` if it is missing on that side.
+type Files = BTreeMap<PathBuf, [Option<Vec<u8>>; 2]>;
+
+/// Reads a file, or every file in a directory by its path relative to the directory. A file given
+/// directly is named `name`. Uses all cores divided by `denominator`.
+fn read(path: &str, name: &str, denominator: usize) -> Result<Vec<(PathBuf, Vec<u8>)>> {
+    walk(path, denominator)?
+        .par_iter()
+        .filter(|(file_type, _)| !file_type.is_dir())
+        .map(|(file_type, location)| {
+            let given = location == Path::new(path);
+            let name = if given {
+                name.into()
+            } else {
+                location.strip_prefix(path)?.to_path_buf()
+            };
+
+            // Errors from `walk` include the path, but those from `std` don't.
+            let with_path = |error| anyhow::anyhow!("{}: {error}", display(location));
+
+            // Read anything that was asked for by name. In a directory, read only files and links
+            // to them, which `git difftool -d` uses. Others can fail, such as links to
+            // directories, or wait forever, such as pipes.
+            let contents = if given
+                || file_type.is_file()
+                || location.metadata().map_err(with_path)?.is_file()
+            {
+                std::fs::read(location).map_err(with_path)?
+            } else {
+                // Unsupported, because of the NUL, and different from any other.
+                format!("\0{location:?}").into()
+            };
+
+            Ok((name, contents))
+        })
+        .collect()
+}
+
+/// Finds the files that were moved, and says where to and from. Only unchanged files count, and
+/// if several have the same contents they are paired up in order of name.
+fn moves(files: &Files) -> BTreeMap<&PathBuf, String> {
+    let mut moves = BTreeMap::new();
+    for (from, contents) in files {
+        if let [old, None] = contents
+            && let Some((to, _)) = files.iter().find(|(to, other)| {
+                other[0].is_none() && other[1] == *old && !moves.contains_key(to)
+            })
+        {
+            moves.insert(from, format!("moved to {}", display(to)));
+            moves.insert(to, format!("moved from {}", display(from)));
+        }
+    }
+    moves
+}
+
+/// Counts the tokens removed from and added to a file, detecting each side's language from the
+/// given path. `None` if it is not supported.
+fn delta(contents: &[Option<Vec<u8>>; 2], paths: [&str; 2]) -> Result<Option<[usize; 2]>> {
+    // A missing file is the same as an empty one.
+    let mut sources = [""; 2];
+    let mut languages = [None, None];
+
+    for i in [0, 1] {
+        if let Some(contents) = &contents[i] {
+            let (Ok(source), false) = (str::from_utf8(contents), contents.contains(&0)) else {
+                return Ok(None);
+            };
+            sources[i] = source;
+            languages[i] = grammar(detect_language(paths[i], source)?);
+        }
+    }
+
+    // A side in an unsupported language is parsed as the other side's.
+    let [old, new] = languages.each_ref().map(Option::as_ref);
+    let Some(fallback) = old.or(new) else {
+        return Ok(None);
+    };
+
+    let (old, new) = rayon::join(
+        || slices(sources[0], old.unwrap_or(fallback)),
+        || slices(sources[1], new.unwrap_or(fallback)),
+    );
+    Ok(Some(diff(&old, &new)))
+}
+
+/// Counts the tokens removed and added between two lists of tokens.
+fn diff(old: &[&str], new: &[&str]) -> [usize; 2] {
+    let mut delta = [old.len(), new.len()];
+
+    // Patience gives smaller diffs than the default Myers, whose heuristics kick in on long
+    // lists, and is about as fast. RawMyers is minimal but far too slow on large rewrites.
+    for op in similar::capture_diff_slices(similar::Algorithm::Patience, old, new) {
+        if let similar::DiffOp::Equal { len, .. } = op {
+            delta = delta.map(|count| count - len);
+        }
+    }
+
+    delta
+}
+
+/// Formats the tokens removed and added, as a plain count if this is not a comparison. With
+/// `net`, the smaller amount is subtracted from both, leaving only a net addition or removal.
+fn show(delta: Option<[usize; 2]>, net: bool, comparison: bool) -> String {
+    let Some([removed, added]) = delta else {
+        return "<unsupported>".into();
+    };
+    let common = net as usize * added.min(removed);
+    if !comparison || added.max(removed) == common {
+        return (added - common).to_string();
+    }
+    [("32m+", added), ("31m-", removed)]
+        .map(|(sign, amount)| match amount - common {
+            0 => String::new(),
+            amount => format!("\x1b[{sign}{amount}\x1b[0m"),
+        })
+        .join(" ")
+        .trim()
+        .into()
+}
+
+/// Lays out what to show for each file, followed by the total.
+fn table(rows: &BTreeMap<&PathBuf, String>, total: &str, comparison: bool) -> String {
+    let width = rows
+        .keys()
+        .map(|name| display(name).chars().count())
+        .max()
+        .unwrap_or(0);
+    let rows: String = rows
+        .iter()
+        .map(|(name, value)| format!(" {:width$} | {value}\n", display(name)))
+        .collect();
+
+    format!(
+        "{rows} {} {}file{}, {total} tokens total\n",
+        rows.lines().count(),
+        if comparison { "changed " } else { "" },
+        if rows.lines().count() == 1 { "" } else { "s" },
+    )
+}
+
 /// Runs the program with the given arguments, not including the program name, and returns
 /// what it should print. `read_stdin` is only called if no path is given.
 fn inner_main(
@@ -427,15 +567,10 @@ fn inner_main(
         return Ok(names.join("\n") + "\n");
     }
 
-    // The contents of each file before and after.
-    let mut files = BTreeMap::new();
-
-    if path.is_none() {
-        files.insert("-".into(), [None, Some(read_stdin()?.into())]);
-    }
+    let comparison = new_path.is_some();
 
     let mut paths = [path.as_deref(), new_path.as_deref()];
-    if new_path.is_none() {
+    if !comparison {
         paths.reverse(); // Everything is new.
     }
 
@@ -452,70 +587,31 @@ fn inner_main(
     });
     let any_dir = paths.iter().flatten().any(|path| Path::new(path).is_dir());
 
-    let sides = paths.into_par_iter().enumerate().map(|(i, path)| {
-        let Some(path) = path else {
-            return Ok(vec![]);
-        };
+    let mut files = Files::new();
+    if path.is_none() {
+        files.insert("-".into(), [None, Some(read_stdin()?.into())]);
+    }
 
-        walk(path, 1 + new_path.is_some() as usize)?
-            .par_iter()
-            .map(|(file_type, location)| {
-                if file_type.is_dir() {
-                    return Ok(None);
-                }
-
-                let name = if location == Path::new(path) {
-                    // Two files are compared with each other even if their names differ.
-                    names[if any_dir { i } else { 1 }].into()
-                } else {
-                    location.strip_prefix(path)?.to_path_buf()
-                };
-
-                // Errors from `walk` include the path, but those from `std` don't.
-                let with_path = |error| anyhow::anyhow!("{}: {error}", display(location));
-
-                // Read anything that was asked for by name. In a directory, read only files and links
-                // to them, which `git difftool -d` uses. Others can fail, such as links to
-                // directories, or wait forever, such as pipes.
-                let contents = if !any_dir
-                    || file_type.is_file()
-                    || location.metadata().map_err(with_path)?.is_file()
-                {
-                    std::fs::read(location).map_err(with_path)?
-                } else {
-                    // Unsupported, because of the NUL, and different from any other.
-                    format!("\0{location:?}").into()
-                };
-
-                Ok(Some((name, contents)))
-            })
-            .collect()
-    });
-
-    for (i, side) in sides
-        .collect::<Result<Vec<Vec<_>>>>()?
-        .into_iter()
+    // Two files are compared with each other even if their names differ.
+    let sides = paths
+        .into_par_iter()
         .enumerate()
-    {
-        for (name, contents) in side.into_iter().flatten() {
+        .map(|(i, path)| match path {
+            Some(path) => read(
+                path,
+                names[if any_dir { i } else { 1 }],
+                1 + comparison as usize,
+            ),
+            None => Ok(vec![]),
+        });
+
+    for (i, side) in sides.collect::<Result<Vec<_>>>()?.into_iter().enumerate() {
+        for (name, contents) in side {
             files.entry(name).or_default()[i] = Some(contents);
         }
     }
 
-    // What to show for each file. Files that were moved come first, paired up in path order if
-    // several have the same contents.
-    let mut rows = BTreeMap::new();
-    for (from, contents) in &files {
-        if let [old, None] = contents
-            && let Some((to, _)) = files.iter().find(|(to, other)| {
-                other[0].is_none() && other[1] == *old && !rows.contains_key(to)
-            })
-        {
-            rows.insert(from, format!("moved to {}", display(to)));
-            rows.insert(to, format!("moved from {}", display(from)));
-        }
-    }
-
+    let mut rows = moves(&files);
     let list = summary || any_dir;
 
     let mut changed: Vec<_> = files
@@ -531,78 +627,15 @@ fn inner_main(
         .rev()
         .par_bridge()
         .map(|(name, contents)| {
-            // A missing file is the same as an empty one.
-            let mut sources = [""; 2];
-            let mut languages = [None, None];
-
-            for i in [0, 1] {
-                if let Some(contents) = &contents[i] {
-                    let (Ok(source), false) = (str::from_utf8(contents), contents.contains(&0))
-                    else {
-                        return Ok((name, None));
-                    };
-
-                    sources[i] = source;
-
-                    let path = if let Some(filename) = &filename {
-                        filename.into()
-                    } else if any_dir {
-                        name.to_string_lossy()
-                    } else {
-                        names[i].into()
-                    };
-
-                    languages[i] = grammar(detect_language(&path, source)?);
-                }
-            }
-
-            let [old, new] = languages.each_ref().map(Option::as_ref);
-            Ok((
-                name,
-                old.or(new).map(|fallback| {
-                    let (old, new) = rayon::join(
-                        || slices(sources[0], old.unwrap_or(fallback)),
-                        || slices(sources[1], new.unwrap_or(fallback)),
-                    );
-
-                    let mut delta = [old.len(), new.len()];
-
-                    // Patience gives smaller diffs than the default Myers, whose heuristics kick in on
-                    // long lists, and is about as fast. RawMyers is minimal but far too slow on large
-                    // rewrites.
-                    for op in similar::capture_diff_slices(similar::Algorithm::Patience, &old, &new)
-                    {
-                        if let similar::DiffOp::Equal { len, .. } = op {
-                            delta = delta.map(|count| count - len);
-                        }
-                    }
-
-                    delta
-                }),
-            ))
+            let name_lossy = name.to_string_lossy();
+            let paths = match &filename {
+                Some(filename) => [filename.as_str(); 2],
+                None if any_dir => [&*name_lossy; 2],
+                None => names,
+            };
+            Ok((name, delta(contents, paths)?))
         })
         .collect::<Result<Vec<_>>>()?;
-
-    let show = |delta: Option<[usize; 2]>| {
-        let Some([removed, added]) = delta else {
-            return "<unsupported>".into();
-        };
-
-        // With `net`, what was both added and removed cancels out.
-        let common = net as usize * added.min(removed);
-        if new_path.is_none() || added + removed == 2 * common {
-            return (added - common).to_string();
-        }
-
-        [("32m+", added), ("31m-", removed)]
-            .map(|(sign, amount)| match amount - common {
-                0 => String::new(),
-                amount => format!("\x1b[{sign}{amount}\x1b[0m"),
-            })
-            .join(" ")
-            .trim()
-            .into()
-    };
 
     // Unsupported if every file is.
     let total = show(
@@ -611,30 +644,16 @@ fn inner_main(
             .filter_map(|delta| delta.1)
             .reduce(|[a, b], [c, d]| [a + c, b + d])
             .or((!rows.is_empty() || deltas.is_empty()).then_some([0; 2])),
+        net,
+        comparison,
     );
-
-    for (name, delta) in deltas {
-        rows.insert(name, show(delta));
-    }
 
     if oneline || !list {
         return Ok(total + "\n");
     }
 
-    let width = rows
-        .keys()
-        .map(|name| display(name).chars().count())
-        .max()
-        .unwrap_or(0);
-    let output: String = rows
-        .iter()
-        .map(|(name, value)| format!(" {:width$} | {value}\n", display(name)))
-        .collect();
-
-    Ok(format!(
-        "{output} {} {}file{}, {total} tokens total\n",
-        rows.len(),
-        if new_path.is_none() { "" } else { "changed " },
-        if rows.len() == 1 { "" } else { "s" },
-    ))
+    for (name, delta) in deltas {
+        rows.insert(name, show(delta, net, comparison));
+    }
+    Ok(table(&rows, &total, comparison))
 }
