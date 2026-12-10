@@ -217,6 +217,7 @@ fn the_null_device_is_an_empty_file() {
     let a = dir.path("a.py");
     assert_eq!(run(&["/dev/null", &a]), "+3\n");
     assert_eq!(run(&[&a, "/dev/null"]), "-3\n");
+    assert_eq!(run(&["/dev/null"]), "0\n");
     if cfg!(windows) {
         assert_eq!(run(&["NUL", &a]), "+3\n");
         assert_eq!(run(&["nul:", &a]), "+3\n");
@@ -260,6 +261,12 @@ fn the_name_for_language_detection_can_be_given() {
         run(&["--filename=c.py", &dir.path("")]),
         " a      | 1\n b.json | 3\n 2 files, 4 tokens total\n"
     );
+
+    // Linguist rejects a name that is not a file name.
+    for args in [&["--filename=", &a][..], &["--filename=", &a, &b]] {
+        let error = inner_main(args, &no_stdin).unwrap_err().to_string();
+        assert_eq!(error, "Invalid path: Not a filename");
+    }
 }
 
 #[cfg(unix)]
@@ -328,6 +335,9 @@ fn missing_files_are_errors() {
         assert_unreadable(args, &missing);
         assert_unreadable(&[&["--summary"], args].concat(), &missing);
     }
+
+    // A dash is a file, not stdin.
+    assert_unreadable(&["-"], "./-");
 }
 
 #[test]
@@ -461,6 +471,11 @@ fn unknown_and_binary_files_are_unsupported() {
     ]);
     for name in ["a.unknown", "nul.py", "utf16.py"] {
         assert_eq!(run(&[&dir.path(name)]), "<unsupported>\n", "{name}");
+        assert_eq!(
+            run(&[&dir.path(name), "/dev/null"]),
+            "<unsupported>\n",
+            "{name}"
+        );
     }
 }
 

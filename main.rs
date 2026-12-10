@@ -420,7 +420,7 @@ fn read(path: &str, name: &str, denominator: usize) -> Result<Vec<(PathBuf, Vec<
             let name = if given {
                 name.into()
             } else {
-                location.strip_prefix(path)?.to_path_buf()
+                location.strip_prefix(path).unwrap().to_path_buf()
             };
 
             // Errors from `walk` include the path, but those from `std` don't.
