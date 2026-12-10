@@ -167,6 +167,7 @@ fn one_directory_is_counted() {
         " a.py     | 3\n lib/b.py | 1\n 2 files, 4 tokens total\n"
     );
     assert_eq!(run(&["--oneline", &dir.path("")]), "4\n");
+    assert_eq!(run(&["--oneline", &dir.path(""), &dir.path("lib")]), "-3\n");
 }
 
 #[test]
@@ -458,6 +459,26 @@ fn links_to_directories_are_not_followed() {
     assert_unreadable(&[&a], &link);
     assert_unreadable(&[&a, &b], &link);
     assert_unreadable(&[&b, &a], &link);
+}
+
+#[test]
+fn links_to_files_are_followed() {
+    // `git difftool -d` links to the files in the working tree. On Windows, this needs Developer
+    // Mode or administrator rights.
+    let dir = TempDir::new(&[("a/a.py", "x\n"), ("b/a.py", "x\n"), ("c.py", "x = 1\n")]);
+    let (a, b) = (dir.path("a"), dir.path("b"));
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(dir.path("c.py"), dir.path("a/link.py")).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_file(dir.path("c.py"), dir.path("a/link.py")).unwrap();
+    assert_eq!(
+        run(&[&a]),
+        " a.py    | 1\n link.py | 3\n 2 files, 4 tokens total\n"
+    );
+    assert_eq!(
+        run(&[&b, &a]),
+        " link.py | +3\n 1 changed file, +3 tokens total\n"
+    );
 }
 
 // Languages
